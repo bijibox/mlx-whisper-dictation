@@ -56,6 +56,13 @@ DEFAULTS_KEY_PASTE_CGEVENT = "paste_method_cgevent"
 DEFAULTS_KEY_PASTE_AX = "paste_method_ax"
 DEFAULTS_KEY_PASTE_CLIPBOARD = "paste_method_clipboard"
 DEFAULTS_KEY_HISTORY = "transcription_history"
+DEFAULTS_KEY_MAX_TIME = "max_time"
+DEFAULTS_KEY_MODEL = "model"
+DEFAULTS_KEY_LANGUAGE = "language"
+DEFAULTS_KEY_PRIMARY_HOTKEY = "primary_hotkey"
+DEFAULTS_KEY_SECONDARY_HOTKEY = "secondary_hotkey"
+DEFAULTS_KEY_RECORDING_NOTIFICATION = "recording_notification"
+DEFAULTS_KEY_INPUT_DEVICE = "input_device_name"
 MAX_HISTORY_SIZE = 20
 HISTORY_DISPLAY_LENGTH = 100
 CGEVENT_UNICODE_CHUNK_SIZE = 20
@@ -124,6 +131,73 @@ def _save_defaults_list(key, value):
         value: Список строк для сохранения.
     """
     NSUserDefaults.standardUserDefaults().setObject_forKey_(list(value), key)
+
+
+def _load_defaults_str(key, fallback=None):
+    """Читает строку из NSUserDefaults.
+
+    Args:
+        key: Строковый ключ.
+        fallback: Значение по умолчанию, если ключ отсутствует.
+
+    Returns:
+        Сохранённая строка или fallback.
+    """
+    defaults = NSUserDefaults.standardUserDefaults()
+    value = defaults.stringForKey_(key)
+    if value is None:
+        return fallback
+    return str(value)
+
+
+def _save_defaults_str(key, value):
+    """Сохраняет строку в NSUserDefaults. При value=None удаляет ключ.
+
+    Args:
+        key: Строковый ключ.
+        value: Строка для сохранения или None для удаления.
+    """
+    defaults = NSUserDefaults.standardUserDefaults()
+    if value is None:
+        defaults.removeObjectForKey_(key)
+    else:
+        defaults.setObject_forKey_(str(value), key)
+
+
+def _load_defaults_optional_float(key, fallback):
+    """Читает необязательное числовое значение из NSUserDefaults.
+
+    Значение хранится как строка: пустая строка означает None (без лимита),
+    числовая строка преобразуется во float. Отсутствие ключа возвращает fallback.
+
+    Args:
+        key: Строковый ключ.
+        fallback: Значение по умолчанию, если ключ отсутствует.
+
+    Returns:
+        float, None или fallback.
+    """
+    raw = _load_defaults_str(key)
+    if raw is None:
+        return fallback
+    if raw == "":
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return fallback
+
+
+def _save_defaults_optional_float(key, value):
+    """Сохраняет необязательное числовое значение в NSUserDefaults.
+
+    None сохраняется как пустая строка, числовое значение — как строка числа.
+
+    Args:
+        key: Строковый ключ.
+        value: float или None.
+    """
+    _save_defaults_str(key, "" if value is None else str(value))
 
 
 class MaxLevelFilter(logging.Filter):
@@ -1829,7 +1903,25 @@ class StatusBarApp(rumps.App):
         self.languages = languages
         self.input_devices = list_input_devices()
         self.current_language = languages[0] if languages is not None else None
-        self.current_input_device = next((device for device in self.input_devices if device["is_default"]), None)
+
+        # Загружаем сохранённый микрофон по имени из NSUserDefaults
+        saved_device_name = _load_defaults_str(DEFAULTS_KEY_INPUT_DEVICE)
+        saved_device = (
+            next((d for d in self.input_devices if d["name"] == saved_device_name), None)
+            if saved_device_name is not None
+            else None
+        )
+        if saved_device is not None:
+            self.current_input_device = saved_device
+        else:
+            self.current_input_device = next(
+                (device for device in self.input_devices if device["is_default"]), None
+            )
+            if saved_device_name is not None:
+                LOGGER.warning(
+                    "🎙️ Сохранённый микрофон '%s' не найден, используется системный по умолчанию",
+                    saved_device_name,
+                )
         if self.current_input_device is None and self.input_devices:
             self.current_input_device = self.input_devices[0]
         self.state = STATUS_IDLE
@@ -1844,7 +1936,7 @@ class StatusBarApp(rumps.App):
         self.secondary_hotkey_item = rumps.MenuItem(f"⌨️ Доп. хоткей: {self.secondary_hotkey_status}")
         self.change_hotkey_item = rumps.MenuItem("⌨️ Изменить основной хоткей…", callback=self.change_hotkey)
         self.change_secondary_hotkey_item = rumps.MenuItem("⌨️ Изменить доп. хоткей…", callback=self.change_secondary_hotkey)
-        self.show_recording_notification = True
+        self.show_recording_notification = _load_defaults_bool(DEFAULTS_KEY_RECORDING_NOTIFICATION, True)
         self.recording_notification_item = rumps.MenuItem(
             "🔔 Уведомление о старте записи",
             callback=self.toggle_recording_notification,
@@ -2114,6 +2206,7 @@ class StatusBarApp(rumps.App):
         self.current_input_device = selected_device
         self.recorder.set_input_device(selected_device)
         self.input_device_item.title = f"🎙️ Микрофон: {self._format_input_device()}"
+        _save_defaults_str(DEFAULTS_KEY_INPUT_DEVICE, selected_device["name"])
         LOGGER.info(
             "🎙️ Выбран микрофон: index=%s, name=%s",
             selected_device["index"],
@@ -2135,6 +2228,7 @@ class StatusBarApp(rumps.App):
 
         self.current_language = sender.title
         self.language_item.title = f"🌍 Язык: {self._format_language()}"
+        _save_defaults_str(DEFAULTS_KEY_LANGUAGE, sender.title)
         self._refresh_selection_states()
 
     def change_model(self, sender):
@@ -2147,6 +2241,7 @@ class StatusBarApp(rumps.App):
         self.model_name = selected_model.rsplit("/", maxsplit=1)[-1]
         self.recorder.transcriber.model_name = selected_model
         self.model_item.title = f"🧠 Модель: {self.model_name}"
+        _save_defaults_str(DEFAULTS_KEY_MODEL, selected_model)
         self._refresh_selection_states()
         LOGGER.info("🧠 Выбрана модель: %s", selected_model)
         notify_user("MLX Whisper Dictation", f"Модель переключена: {self.model_name}")
@@ -2162,6 +2257,7 @@ class StatusBarApp(rumps.App):
 
         self.max_time = selected_max_time
         self.max_time_item.title = f"⏱ Длительность записи: {format_max_time_status(self.max_time)}"
+        _save_defaults_optional_float(DEFAULTS_KEY_MAX_TIME, selected_max_time)
         self._refresh_selection_states()
         LOGGER.info("⏱ Обновлен лимит записи: %s", format_max_time_status(self.max_time))
 
@@ -2187,6 +2283,7 @@ class StatusBarApp(rumps.App):
             return
 
         self._apply_hotkey_changes()
+        _save_defaults_str(DEFAULTS_KEY_PRIMARY_HOTKEY, normalized)
         LOGGER.info("⌨️ Основной хоткей изменён на: %s", normalized)
         notify_user("MLX Whisper Dictation", f"Основной хоткей изменён: {self.hotkey_status}")
 
@@ -2212,6 +2309,7 @@ class StatusBarApp(rumps.App):
             return
 
         self._apply_hotkey_changes()
+        _save_defaults_str(DEFAULTS_KEY_SECONDARY_HOTKEY, normalized)
         if normalized:
             LOGGER.info("⌨️ Дополнительный хоткей изменён на: %s", normalized)
             notify_user("MLX Whisper Dictation", f"Доп. хоткей изменён: {self.secondary_hotkey_status}")
@@ -2246,6 +2344,7 @@ class StatusBarApp(rumps.App):
         """Переключает системное уведомление о старте записи."""
         self.show_recording_notification = not self.show_recording_notification
         sender.state = int(self.show_recording_notification)
+        _save_defaults_bool(DEFAULTS_KEY_RECORDING_NOTIFICATION, self.show_recording_notification)
         LOGGER.info("🔔 Уведомление о старте записи: %s", "включено" if self.show_recording_notification else "выключено")
 
     def toggle_paste_cgevent(self, sender):
@@ -2431,6 +2530,41 @@ class StatusBarApp(rumps.App):
         self.recorder.cancel()
 
 
+def _resolve_persistent_settings(args):
+    """Заполняет не указанные явно аргументы из NSUserDefaults или хардкодных дефолтов.
+
+    Если аргумент был явно передан через CLI (не None), его значение сохраняется
+    в NSUserDefaults для последующих запусков. Если аргумент не указан (None),
+    используется сохранённое значение из NSUserDefaults или хардкодный дефолт.
+
+    Args:
+        args: Пространство имён argparse после parser.parse_args().
+    """
+    _str_settings = {
+        "model": (DEFAULTS_KEY_MODEL, DEFAULT_MODEL_NAME),
+        "key_combination": (
+            DEFAULTS_KEY_PRIMARY_HOTKEY,
+            "cmd_l+alt" if platform.system() == "Darwin" else "ctrl+alt",
+        ),
+        "secondary_key_combination": (DEFAULTS_KEY_SECONDARY_HOTKEY, "ctrl+shift+alt+t"),
+        "language": (DEFAULTS_KEY_LANGUAGE, "ru"),
+    }
+
+    for attr, (key, hardcoded) in _str_settings.items():
+        value = getattr(args, attr)
+        if value is not None:
+            _save_defaults_str(key, value)
+        else:
+            saved = _load_defaults_str(key)
+            setattr(args, attr, saved if saved is not None else hardcoded)
+
+    # max_time: optional float (None = без лимита, задаётся только через меню)
+    if args.max_time is not None:
+        _save_defaults_optional_float(DEFAULTS_KEY_MAX_TIME, args.max_time)
+    else:
+        args.max_time = _load_defaults_optional_float(DEFAULTS_KEY_MAX_TIME, 30)
+
+
 def parse_args():
     """Разбирает аргументы командной строки.
 
@@ -2448,14 +2582,14 @@ def parse_args():
         "-m",
         "--model",
         type=str,
-        default=DEFAULT_MODEL_NAME,
+        default=None,
         help="Локальный путь к модели MLX или Hugging Face repo для распознавания.",
     )
     parser.add_argument(
         "-k",
         "--key_combination",
         type=str,
-        default="cmd_l+alt" if platform.system() == "Darwin" else "ctrl+alt",
+        default=None,
         help=(
             "Комбинация клавиш для запуска и остановки приложения. "
             "Поддерживаются несколько модификаторов одновременно. "
@@ -2468,7 +2602,7 @@ def parse_args():
     parser.add_argument(
         "--secondary_key_combination",
         type=str,
-        default="ctrl+shift+alt+t",
+        default=None,
         help=(
             "Дополнительная комбинация клавиш для тех же действий запуска и остановки записи. "
             "По умолчанию: ctrl+shift+alt+t. Укажите пустую строку, чтобы отключить."
@@ -2487,7 +2621,7 @@ def parse_args():
         "-l",
         "--language",
         type=str,
-        default="ru",
+        default=None,
         help=(
             'Двухбуквенный код языка, например "en" или "ru", который помогает '
             "улучшить точность распознавания. Это особенно полезно для более компактных моделей. "
@@ -2502,7 +2636,7 @@ def parse_args():
         "-t",
         "--max_time",
         type=float,
-        default=30,
+        default=None,
         help=(
             "Максимальная длительность записи в секундах. "
             "После этого времени приложение автоматически остановит запись. "
@@ -2511,6 +2645,8 @@ def parse_args():
     )
 
     args = parser.parse_args()
+
+    _resolve_persistent_settings(args)
 
     if args.secondary_key_combination is not None and not args.secondary_key_combination.strip():
         args.secondary_key_combination = None

@@ -258,6 +258,11 @@ class TestParseArgs:
             "argv",
             ["whisper-dictation.py"],
         )
+        # Мокаем загрузку из NSUserDefaults, чтобы тест не зависел от сохранённых настроек
+        monkeypatch.setattr(app_module, "_load_defaults_str", lambda key, fallback=None: None)
+        monkeypatch.setattr(app_module, "_load_defaults_optional_float", lambda key, fallback: fallback)
+        monkeypatch.setattr(app_module, "_save_defaults_str", lambda key, value: None)
+        monkeypatch.setattr(app_module, "_save_defaults_optional_float", lambda key, value: None)
 
         args = app_module.parse_args()
 
