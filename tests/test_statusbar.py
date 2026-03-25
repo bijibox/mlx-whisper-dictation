@@ -18,7 +18,15 @@ class FakeRecorder:
         self.stopped = False
         self.last_language = None
         self.input_device = None
-        self.transcriber = type("TranscriberStub", (), {"model_name": "mlx-community/whisper-large-v3-turbo"})()
+        self.transcriber = type(
+            "TranscriberStub",
+            (),
+            {
+                "model_name": "mlx-community/whisper-large-v3-turbo",
+                "backend": "mlx-whisper",
+                "switch_model": lambda self, name, backend: setattr(self, "model_name", name) or setattr(self, "backend", backend),
+            },
+        )()
 
     def set_status_callback(self, callback):
         """Сохраняет callback статуса."""
@@ -62,11 +70,27 @@ def patched_app_module(app_module, monkeypatch):
 def make_app(patched_app_module):
     """Фабрика для создания StatusBarApp с фейковым рекордером."""
 
-    def _make(languages=None, max_time=30, secondary_key_combination=None):
+    def _make(languages=None, max_time=30, secondary_key_combination=None, model_backend=None, model_presets=None):
+        if model_backend is None:
+            model_backend = patched_app_module.BACKEND_MLX_WHISPER
+        if model_presets is None:
+            model_presets = {
+                patched_app_module.BACKEND_MLX_WHISPER: [
+                    "mlx-community/whisper-large-v3-turbo",
+                    "mlx-community/whisper-large-v3-mlx",
+                    "mlx-community/whisper-turbo",
+                ],
+                patched_app_module.BACKEND_MLX_AUDIO: [
+                    "mlx-community/Qwen3-ASR-1.7B-8bit",
+                    "mlx-community/VibeVoice-ASR-8bit",
+                ],
+            }
         recorder = FakeRecorder()
         app = patched_app_module.StatusBarApp(
             recorder=recorder,
             model_name="mlx-community/whisper-large-v3-turbo",
+            model_backend=model_backend,
+            model_presets=model_presets,
             hotkey_status="левая ⌘ + ⌥",
             languages=languages,
             max_time=max_time,
@@ -340,17 +364,24 @@ class TestStatusBarMenuSelections:
         assert "60 с" in app.max_time_item.title
         assert item.state == 1
 
-    def test_change_model_from_menu_updates_transcriber(self, make_app):
-        """Выбор модели из меню должен переключать модель в transcriber."""
+    def test_change_model_from_submenu_updates_transcriber(self, make_app, patched_app_module):
+        """Выбор модели из вложенного подменю переключает модель в transcriber."""
         app, recorder = make_app(languages=["ru"], max_time=30)
-        item = app._menu_item("Модель: whisper-turbo")
+        # Найти пункт подменю whisper-turbo
+        target_item = None
+        for backend, repo, item in app._all_model_items:
+            if repo == "mlx-community/whisper-turbo":
+                target_item = item
+                break
+        assert target_item is not None
 
-        app.change_model(item)
+        app._on_model_selected(target_item)
 
         assert app.model_name == "whisper-turbo"
+        assert app.model_repo == "mlx-community/whisper-turbo"
         assert recorder.transcriber.model_name == "mlx-community/whisper-turbo"
         assert "whisper-turbo" in app.model_item.title
-        assert item.state == 1
+        assert target_item.state == 1
 
 
 class TestStatusBarHotkeys:
@@ -393,3 +424,107 @@ class TestStatusBarHotkeys:
         assert app._secondary_key_combination == ""
         assert "не задан" in app.secondary_hotkey_item.title
         assert calls == [["cmd_l+alt"]]
+
+
+class TestStatusBarModelSubmenu:
+    """Тесты вложенного подменю выбора модели и бэкенда."""
+
+    def test_submenu_structure_has_backend_groups(self, make_app, patched_app_module):
+        """Подменю «Выбрать модель» содержит группы MLX Whisper и MLX Audio."""
+        app, _ = make_app(languages=["ru"])
+        submenu = app._menu_item("🧠 Выбрать модель")
+        assert "MLX Whisper" in submenu
+        assert "MLX Audio" in submenu
+
+    def test_model_item_title_shows_backend(self, make_app, patched_app_module):
+        """model_item.title содержит имя бэкенда в скобках."""
+        app, _ = make_app(languages=["ru"])
+        assert "[mlx-whisper]" in app.model_item.title
+        assert "whisper-large-v3-turbo" in app.model_item.title
+
+    def test_on_model_selected_switches_model_and_backend(self, make_app, patched_app_module, monkeypatch):
+        """_on_model_selected переключает модель и бэкенд в transcriber."""
+        monkeypatch.setattr(patched_app_module, "notify_user", lambda *args: None)
+        app, recorder = make_app(languages=["ru"])
+        # Найти модель mlx-audio
+        target = None
+        for backend, repo, item in app._all_model_items:
+            if repo == "mlx-community/Qwen3-ASR-1.7B-8bit":
+                target = item
+                break
+        assert target is not None
+
+        app._on_model_selected(target)
+
+        assert app.model_backend == patched_app_module.BACKEND_MLX_AUDIO
+        assert app.model_repo == "mlx-community/Qwen3-ASR-1.7B-8bit"
+        assert recorder.transcriber.model_name == "mlx-community/Qwen3-ASR-1.7B-8bit"
+        assert recorder.transcriber.backend == patched_app_module.BACKEND_MLX_AUDIO
+
+    def test_on_model_selected_updates_model_item_title(self, make_app, patched_app_module, monkeypatch):
+        """_on_model_selected обновляет заголовок model_item с новым именем и бэкендом."""
+        monkeypatch.setattr(patched_app_module, "notify_user", lambda *args: None)
+        app, _ = make_app(languages=["ru"])
+        target = None
+        for backend, repo, item in app._all_model_items:
+            if repo == "mlx-community/VibeVoice-ASR-8bit":
+                target = item
+                break
+
+        app._on_model_selected(target)
+
+        assert "VibeVoice-ASR-8bit" in app.model_item.title
+        assert "[mlx-audio]" in app.model_item.title
+
+    def test_refresh_model_selection_marks_only_active(self, make_app, patched_app_module):
+        """_refresh_model_selection отмечает только активную модель."""
+        app, _ = make_app(languages=["ru"])
+        app._refresh_model_selection()
+        checked = [(backend, repo) for backend, repo, item in app._all_model_items if item.state == 1]
+        assert len(checked) == 1
+        assert checked[0] == (patched_app_module.BACKEND_MLX_WHISPER, "mlx-community/whisper-large-v3-turbo")
+
+    def test_selecting_same_model_is_noop(self, make_app, patched_app_module, monkeypatch):
+        """Повторный выбор той же модели не вызывает switch_model."""
+        calls = []
+        monkeypatch.setattr(patched_app_module, "notify_user", lambda *args: None)
+        app, recorder = make_app(languages=["ru"])
+        original_switch = recorder.transcriber.switch_model
+        recorder.transcriber.switch_model = lambda name, backend: calls.append((name, backend)) or original_switch(name, backend)
+
+        # Найти текущую активную модель
+        target = None
+        for backend, repo, item in app._all_model_items:
+            if repo == "mlx-community/whisper-large-v3-turbo" and backend == patched_app_module.BACKEND_MLX_WHISPER:
+                target = item
+                break
+
+        app._on_model_selected(target)
+        assert calls == []
+
+    def test_selecting_model_from_different_backend_changes_backend(self, make_app, patched_app_module, monkeypatch):
+        """Выбор модели из другого бэкенда обновляет model_backend."""
+        monkeypatch.setattr(patched_app_module, "notify_user", lambda *args: None)
+        app, _ = make_app(languages=["ru"])
+        assert app.model_backend == patched_app_module.BACKEND_MLX_WHISPER
+
+        # Переключить на mlx-audio модель
+        target = None
+        for backend, repo, item in app._all_model_items:
+            if backend == patched_app_module.BACKEND_MLX_AUDIO:
+                target = item
+                break
+
+        app._on_model_selected(target)
+        assert app.model_backend == patched_app_module.BACKEND_MLX_AUDIO
+
+    def test_empty_backend_group_omitted_from_submenu(self, make_app, patched_app_module):
+        """Пустая группа бэкенда не включается в подменю."""
+        presets = {
+            patched_app_module.BACKEND_MLX_WHISPER: ["mlx-community/whisper-large-v3-turbo"],
+            patched_app_module.BACKEND_MLX_AUDIO: [],
+        }
+        app, _ = make_app(languages=["ru"], model_presets=presets)
+        submenu = app._menu_item("🧠 Выбрать модель")
+        assert "MLX Whisper" in submenu
+        assert "MLX Audio" not in submenu

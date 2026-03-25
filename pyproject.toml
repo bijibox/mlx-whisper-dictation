@@ -13,6 +13,7 @@ classifiers = [
 	"Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
 dependencies = [
+	"mlx-audio",
 	"mlx-whisper",
 	"numpy>=2.0.0",
 	"pyaudio>=0.2.13",
@@ -78,10 +79,12 @@ ignore = [
     "RUF002",   # Docstring contains ambiguous symbols (кириллица — норма)
     "RUF003",   # Comment contains ambiguous symbols
     "TRY003",   # Длинные сообщения в raise — допустимо для информативных RuntimeError
+    "TRY300",   # return в try-блоке — допустимо для ранних возвратов из цикла
     "TRY301",   # raise внутри try — неизбежно в обёртках стриминга
     "ARG001",   # Неиспользуемый аргумент функции — требуется интерфейсом/протоколом
     "ARG002",   # Неиспользуемый аргумент метода — требуется фреймворком (OTEL, Telegram)
     "E402",     # Импорт не в начале файла — sys.path манипуляция в точках входа
+    "PLC0415",  # import не на верхнем уровне — ленивый импорт mlx-audio при первом использовании
     "D105",     # Missing docstring in magic method — __aenter__/__aexit__ самоочевидны
     "D107",     # Missing docstring in __init__ — документируется через docstring класса
 ]

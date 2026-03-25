@@ -2,7 +2,7 @@
 
 MLX Whisper Dictation для macOS на Apple Silicon.
 
-Офлайн-диктовка для macOS на Apple Silicon. Приложение живет в строке меню, записывает звук с микрофона, расшифровывает речь через MLX Whisper и вставляет результат в активное поле ввода.
+Офлайн-диктовка для macOS на Apple Silicon. Приложение живет в строке меню, записывает звук с микрофона, расшифровывает речь через MLX Whisper или MLX Audio и вставляет результат в активное поле ввода.
 
 Проект ориентирован на локальный запуск на Mac и упаковывается в `.app` через `py2app`.
 
@@ -23,7 +23,7 @@ MLX Whisper Dictation для macOS на Apple Silicon.
 
 - Приложение должно работать как menubar-приложение без отдельного основного окна.
 - Целевая платформа: macOS на Apple Silicon.
-- Распознавание должно выполняться локально через MLX Whisper.
+- Распознавание должно выполняться локально через MLX Whisper или MLX Audio.
 - Основной пользовательский сценарий: запись запускается из menu bar или по глобальному хоткею, затем результат вставляется в активное поле ввода.
 - Если пользователь не поставил курсор в поле ввода или macOS не дала доступ к автовставке, распознанный текст должен оставаться доступным в буфере обмена.
 - В меню должны отображаться:
@@ -52,7 +52,7 @@ MLX Whisper Dictation для macOS на Apple Silicon.
 
 1. Приложение запускается как приложение в строке меню.
 2. По глобальному хоткею начинается запись с микрофона.
-3. После остановки записи аудио передается в `mlx_whisper.transcribe(...)`.
+3. После остановки записи аудио передается в выбранный бэкенд распознавания (MLX Whisper или MLX Audio).
 4. Распознанный текст сохраняется в буфер обмена.
 5. Если у приложения есть нужные разрешения и активное поле ввода доступно, текст вставляется автоматически.
 6. Если автовставка невозможна, пользователь все равно может вставить результат вручную из буфера обмена.
@@ -257,26 +257,71 @@ uv run python whisper-dictation.py --k_double_cmd
 
 ## Выбор модели
 
-Текущий рекомендуемый вариант по умолчанию:
+Приложение поддерживает два бэкенда распознавания речи:
 
-```bash
-mlx-community/whisper-large-v3-turbo
+- **MLX Whisper** — классический Whisper через библиотеку `mlx-whisper`
+- **MLX Audio** — универсальная библиотека `mlx-audio`, поддерживающая 12+ архитектур ASR (Whisper, Qwen3-ASR, VibeVoice, Parakeet, Moonshine и др.)
+
+### Модели по умолчанию
+
+Модели MLX Whisper:
+
+- `mlx-community/whisper-large-v3-turbo` — рекомендуемый баланс качества и скорости
+- `mlx-community/whisper-large-v3-mlx` — качество важнее задержки
+- `mlx-community/whisper-turbo` — минимальная задержка, допустима более слабая точность
+
+Модели MLX Audio:
+
+- `mlx-community/Qwen3-ASR-1.7B-8bit` — компактная модель для быстрого распознавания
+- `mlx-community/VibeVoice-ASR-8bit` — альтернативная ASR-модель
+- `mlx-community/whisper-large-v3-mlx` — Whisper через бэкенд MLX Audio
+
+### Пользовательские модели
+
+Список моделей хранится в `models.json` (коммитится в репозиторий). Для персонализации создайте `models.local.json` рядом (в `.gitignore`):
+
+```json
+{
+  "mlx-whisper": [
+    "mlx-community/whisper-large-v3-turbo",
+    "my-org/custom-whisper"
+  ],
+  "mlx-audio": [
+    "mlx-community/Qwen3-ASR-1.7B-8bit",
+    "my-org/custom-asr-model"
+  ]
+}
 ```
 
-Практические варианты для M3:
+Приоритет загрузки: `models.local.json` → `models.json` → встроенный fallback.
 
-- `mlx-community/whisper-large-v3-turbo` как основной баланс качества и скорости
-- `mlx-community/whisper-large-v3-mlx`, если качество важнее задержки
-- `mlx-community/whisper-turbo`, если нужна минимальная задержка и допустима более слабая точность
+### Переключение в меню
 
-Пример запуска:
+Модели сгруппированы по бэкенду во вложенном подменю `🧠 Выбрать модель`:
+
+```
+🧠 Модель: whisper-large-v3-turbo [mlx-whisper]
+🧠 Выбрать модель ▸
+    ├── MLX Whisper ▸
+    │   ├── whisper-large-v3-turbo  ✓
+    │   ├── whisper-large-v3-mlx
+    │   └── whisper-turbo
+    └── MLX Audio ▸
+        ├── Qwen3-ASR-1.7B-8bit
+        ├── VibeVoice-ASR-8bit
+        └── whisper-large-v3-mlx
+```
+
+Пример запуска с конкретной моделью:
 
 ```bash
 uv run python whisper-dictation.py -m mlx-community/whisper-large-v3-mlx -l ru
+uv run python whisper-dictation.py -m mlx-community/Qwen3-ASR-1.7B-8bit -l ru
 ```
 
-Также модель можно переключать прямо в menu bar во время работы приложения: пункт `🧠 Выбрать модель`.
-Там же доступны быстрые списки `🎙️ Выбрать микрофон` и `⏱ Выбрать лимит записи` (в секундах).
+Бэкенд определяется автоматически по наличию модели в `models.json`. Если модель найдена в списке MLX Audio — используется `mlx-audio`, иначе — `mlx-whisper`.
+
+Также в меню доступны быстрые списки `🎙️ Выбрать микрофон` и `⏱ Выбрать лимит записи` (в секундах).
 
 ## Доступы macOS
 
@@ -370,11 +415,15 @@ uv run python setup.py py2app -A
 
 ## Техническая основа
 
-Проект держится близко к MLX Whisper API:
+Проект поддерживает два бэкенда распознавания:
 
-- используется прямой вызов `mlx_whisper.transcribe(audio, path_or_hf_repo=...)`
+- **MLX Whisper**: прямой вызов `mlx_whisper.transcribe(audio, path_or_hf_repo=...)`, stateless API с внутренним кешированием модели
+- **MLX Audio**: `model = mlx_audio.stt.load(repo)` + `model.generate(audio)`, stateful API с ленивой загрузкой при первом использовании
+
+Общее:
+
 - модель задается как Hugging Face repo или локальный путь
-- аудио пишется через `PyAudio`
+- аудио пишется через `PyAudio` (16 кГц моно float32)
 - горячие клавиши отслеживаются через `pynput`
 - автоматическая вставка выполняется через системные Quartz keyboard events, с fallback на буфер обмена и резервный посимвольный ввод
 - приложение в строке меню реализовано через `rumps`

@@ -35,6 +35,12 @@ MODEL_PRESETS = [
     "mlx-community/whisper-turbo",
 ]
 MAX_TIME_PRESETS = [15, 30, 45, 60, 90, None]
+BACKEND_MLX_WHISPER = "mlx-whisper"
+BACKEND_MLX_AUDIO = "mlx-audio"
+BACKEND_DISPLAY_NAMES = {
+    BACKEND_MLX_WHISPER: "MLX Whisper",
+    BACKEND_MLX_AUDIO: "MLX Audio",
+}
 MIN_HOTKEY_PARTS = 2
 DOUBLE_COMMAND_PRESS_INTERVAL = 0.5
 STATUS_IDLE = "idle"
@@ -536,6 +542,36 @@ def list_input_devices():
     return devices
 
 
+def load_model_presets():
+    """Загружает пресеты моделей из файла конфигурации.
+
+    Ищет models.local.json, затем models.json рядом со скриптом.
+    Если файл не найден — возвращает пресеты по умолчанию из MODEL_PRESETS.
+
+    Returns:
+        Словарь {backend_id: [repo_name, ...]}.
+    """
+    base_dir = Path(__file__).resolve().parent
+    for filename in ("models.local.json", "models.json"):
+        config_path = base_dir / filename
+        if config_path.exists():
+            try:
+                data = json.loads(config_path.read_text(encoding="utf-8"))
+                presets = {}
+                for backend in (BACKEND_MLX_WHISPER, BACKEND_MLX_AUDIO):
+                    models = data.get(backend, [])
+                    presets[backend] = list(models) if isinstance(models, list) else []
+                LOGGER.info("📋 Загружены пресеты моделей из %s", config_path)
+                return presets
+            except Exception:
+                LOGGER.exception("❌ Не удалось загрузить пресеты из %s", config_path)
+
+    return {
+        BACKEND_MLX_WHISPER: list(MODEL_PRESETS),
+        BACKEND_MLX_AUDIO: [],
+    }
+
+
 def hotkey_name_matches(expected_name, actual_name):
     """Проверяет, считаются ли два строковых имени клавиш эквивалентными.
 
@@ -598,22 +634,28 @@ def format_hotkey_status(key_combination=None, *, use_double_cmd=False):
 class SpeechTranscriber:
     """Распознает аудио и вставляет текст в активное приложение.
 
+    Поддерживает два бэкенда распознавания: mlx-whisper и mlx-audio.
+
     Attributes:
         pykeyboard: Контроллер клавиатуры pynput для вставки текста.
         diagnostics_store: Изолированное хранилище диагностических артефактов.
-        model_name: Имя или путь к модели MLX Whisper.
+        model_name: Имя или путь к модели распознавания.
+        backend: Идентификатор бэкенда (mlx-whisper или mlx-audio).
     """
 
-    def __init__(self, model_name, diagnostics_store=None):
+    def __init__(self, model_name, backend=BACKEND_MLX_WHISPER, diagnostics_store=None):
         """Создает объект распознавания.
 
         Args:
             model_name: Имя модели Hugging Face или локальный путь к модели.
+            backend: Идентификатор бэкенда распознавания (mlx-whisper или mlx-audio).
             diagnostics_store: Необязательное хранилище диагностических файлов.
         """
         self.pykeyboard = keyboard.Controller()
         self.diagnostics_store = diagnostics_store or DiagnosticsStore()
         self.model_name = model_name
+        self.backend = backend
+        self._mlx_audio_model = None
 
     def _copy_text_to_clipboard(self, text):
         """Копирует текст в системный буфер обмена.
@@ -661,6 +703,12 @@ class SpeechTranscriber:
 
     def _run_transcription(self, audio_data, language):
         """Запускает один проход распознавания с заданными параметрами языка."""
+        if self.backend == BACKEND_MLX_AUDIO:
+            return self._run_transcription_mlx_audio(audio_data, language)
+        return self._run_transcription_mlx_whisper(audio_data, language)
+
+    def _run_transcription_mlx_whisper(self, audio_data, language):
+        """Запускает распознавание через mlx-whisper."""
         return mlx_whisper.transcribe(
             audio_data,
             language=language,
@@ -668,6 +716,45 @@ class SpeechTranscriber:
             condition_on_previous_text=False,
             hallucination_silence_threshold=2.0,
         )
+
+    def _run_transcription_mlx_audio(self, audio_data, language):
+        """Запускает распознавание через mlx-audio."""
+        import mlx.core as mx
+
+        if self._mlx_audio_model is None:
+            self._load_mlx_audio_model()
+        audio_mx = mx.array(audio_data)
+        kwargs = {}
+        if language:
+            kwargs["language"] = language
+        result = self._mlx_audio_model.generate(audio_mx, **kwargs)
+        return {
+            "text": getattr(result, "text", ""),
+            "language": getattr(result, "language", language or ""),
+            "segments": getattr(result, "segments", []),
+        }
+
+    def _load_mlx_audio_model(self):
+        """Загружает модель через библиотеку mlx-audio."""
+        from mlx_audio.stt import load as mlx_audio_load
+
+        LOGGER.info("🧠 Загружаю модель mlx-audio: %s", self.model_name)
+        self._mlx_audio_model = mlx_audio_load(self.model_name)
+        LOGGER.info("✅ Модель mlx-audio загружена: %s", self.model_name)
+
+    def switch_model(self, model_name, backend):
+        """Переключает модель и бэкенд распознавания.
+
+        Args:
+            model_name: Имя новой модели (HuggingFace repo или локальный путь).
+            backend: Идентификатор бэкенда (mlx-whisper или mlx-audio).
+        """
+        if model_name == self.model_name and backend == self.backend:
+            return
+        self._mlx_audio_model = None
+        self.model_name = model_name
+        self.backend = backend
+        LOGGER.info("🧠 Модель переключена на: %s (бэкенд: %s)", model_name, backend)
 
     def transcribe(self, audio_data, language=None):
         """Распознает аудио и вставляет результат в активное приложение.
@@ -1323,6 +1410,8 @@ class StatusBarApp(rumps.App):
         self,
         recorder,
         model_name,
+        model_backend,
+        model_presets,
         hotkey_status,
         languages=None,
         max_time=None,
@@ -1335,6 +1424,8 @@ class StatusBarApp(rumps.App):
         Args:
             recorder: Объект Recorder для записи и распознавания.
             model_name: Имя модели, показываемое в меню приложения.
+            model_backend: Идентификатор активного бэкенда (mlx-whisper или mlx-audio).
+            model_presets: Словарь {backend → [repo, ...]} с доступными моделями.
             hotkey_status: Строка для отображения текущего хоткея в меню.
             languages: Необязательный список доступных языков.
             max_time: Необязательный лимит длительности записи в секундах.
@@ -1352,9 +1443,9 @@ class StatusBarApp(rumps.App):
         self.max_time_options = list(MAX_TIME_PRESETS)
         if max_time not in self.max_time_options:
             self.max_time_options.insert(0, max_time)
-        self.model_options = list(MODEL_PRESETS)
-        if self.model_repo not in self.model_options:
-            self.model_options.insert(0, self.model_repo)
+        self.model_backend = model_backend
+        self.model_presets = model_presets
+        self._all_model_items = []
         self.languages = languages
         self.input_devices = list_input_devices()
         self.current_language = languages[0] if languages is not None else None
@@ -1368,7 +1459,7 @@ class StatusBarApp(rumps.App):
             "microphone": None,
         }
         self.status_item = rumps.MenuItem(f"🔄 Статус: {self._state_label()}")
-        self.model_item = rumps.MenuItem(f"🧠 Модель: {self.model_name}")
+        self.model_item = rumps.MenuItem(f"🧠 Модель: {self.model_name} [{self.model_backend}]")
         self.hotkey_item = rumps.MenuItem(f"⌨️ Основной хоткей: {self.hotkey_status}")
         self.secondary_hotkey_item = rumps.MenuItem(f"⌨️ Доп. хоткей: {self.secondary_hotkey_status}")
         self.change_hotkey_item = rumps.MenuItem("⌨️ Изменить основной хоткей…", callback=self.change_hotkey)
@@ -1401,7 +1492,7 @@ class StatusBarApp(rumps.App):
             self.language_item,
             self.input_device_item,
             self.max_time_item,
-            "🧠 Выбрать модель",
+            self._build_model_submenu(),
             "🎙️ Выбрать микрофон",
             "⏱ Выбрать лимит записи",
             self.accessibility_item,
@@ -1425,8 +1516,6 @@ class StatusBarApp(rumps.App):
                 menu.append(rumps.MenuItem(title, callback=callback))
             menu.append(None)
 
-        menu.extend(rumps.MenuItem(self._model_menu_title(model), callback=self.change_model) for model in self.model_options)
-        menu.append(None)
 
         menu.extend(
             rumps.MenuItem(self._max_time_menu_title(max_time_value), callback=self.change_max_time)
@@ -1481,9 +1570,42 @@ class StatusBarApp(rumps.App):
             return "автоопределение"
         return self.current_language
 
-    def _model_menu_title(self, model_repo):
-        """Возвращает подпись пункта меню модели."""
-        return f"Модель: {model_repo.rsplit('/', maxsplit=1)[-1]}"
+    def _build_model_submenu(self):
+        """Строит вложенное подменю выбора модели из пресетов."""
+        submenu = rumps.MenuItem("🧠 Выбрать модель")
+        for backend, models in self.model_presets.items():
+            if not models:
+                continue
+            label = BACKEND_DISPLAY_NAMES.get(backend, backend)
+            group = rumps.MenuItem(label)
+            for model_repo in models:
+                short_name = model_repo.rsplit("/", maxsplit=1)[-1]
+                item = rumps.MenuItem(short_name, callback=self._on_model_selected)
+                self._all_model_items.append((backend, model_repo, item))
+                group[short_name] = item
+            submenu[label] = group
+        return submenu
+
+    def _on_model_selected(self, sender):
+        """Обрабатывает выбор модели из вложенного подменю."""
+        for backend, repo, item in self._all_model_items:
+            if item is sender:
+                if repo == self.model_repo and backend == self.model_backend:
+                    return
+                self.model_repo = repo
+                self.model_name = repo.rsplit("/", maxsplit=1)[-1]
+                self.model_backend = backend
+                self.recorder.transcriber.switch_model(repo, backend)
+                self.model_item.title = f"🧠 Модель: {self.model_name} [{self.model_backend}]"
+                self._refresh_model_selection()
+                LOGGER.info("🧠 Выбрана модель: %s (бэкенд: %s)", repo, backend)
+                notify_user("MLX Whisper Dictation", f"Модель переключена: {self.model_name} ({backend})")
+                return
+
+    def _refresh_model_selection(self):
+        """Обновляет отметки выбранной модели во вложенном подменю."""
+        for backend, repo, item in self._all_model_items:
+            item.state = int(repo == self.model_repo and backend == self.model_backend)
 
     def _max_time_menu_title(self, max_time_value):
         """Возвращает подпись пункта меню лимита записи."""
@@ -1511,8 +1633,7 @@ class StatusBarApp(rumps.App):
 
     def _refresh_selection_states(self):
         """Обновляет отметки выбранных пунктов в списках меню."""
-        for model in self.model_options:
-            self._menu_item(self._model_menu_title(model)).state = int(model == self.model_repo)
+        self._refresh_model_selection()
 
         for max_time_value in self.max_time_options:
             self._menu_item(self._max_time_menu_title(max_time_value)).state = int(max_time_value == self.max_time)
@@ -1633,20 +1754,6 @@ class StatusBarApp(rumps.App):
         self.current_language = sender.title
         self.language_item.title = f"🌍 Язык: {self._format_language()}"
         self._refresh_selection_states()
-
-    def change_model(self, sender):
-        """Переключает модель распознавания из списка доступных."""
-        selected_model = next((model for model in self.model_options if self._model_menu_title(model) == sender.title), None)
-        if selected_model is None or selected_model == self.model_repo:
-            return
-
-        self.model_repo = selected_model
-        self.model_name = selected_model.rsplit("/", maxsplit=1)[-1]
-        self.recorder.transcriber.model_name = selected_model
-        self.model_item.title = f"🧠 Модель: {self.model_name}"
-        self._refresh_selection_states()
-        LOGGER.info("🧠 Выбрана модель: %s", selected_model)
-        notify_user("MLX Whisper Dictation", f"Модель переключена: {self.model_name}")
 
     def change_max_time(self, sender):
         """Переключает лимит длительности записи из списка."""
@@ -1937,12 +2044,21 @@ def main():
     if input_monitoring_granted is False:
         warn_missing_input_monitoring_permission()
 
-    transcriber = SpeechTranscriber(args.model)
+    model_presets = load_model_presets()
+    initial_backend = BACKEND_MLX_WHISPER
+    for backend, models in model_presets.items():
+        if args.model in models:
+            initial_backend = backend
+            break
+
+    transcriber = SpeechTranscriber(args.model, backend=initial_backend)
     recorder = Recorder(transcriber)
 
     app = StatusBarApp(
         recorder,
         args.model,
+        initial_backend,
+        model_presets,
         format_hotkey_status(args.key_combination, use_double_cmd=args.k_double_cmd),
         args.language,
         args.max_time,

@@ -48,7 +48,7 @@ APP = ["whisper-dictation.py"]
 ROOT = Path(__file__).parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 
-_PY2APP_PACKAGES = ["mlx", "mlx_whisper", "numpy", "pyaudio", "pynput", "rumps", "tqdm"]
+_PY2APP_PACKAGES = ["mlx", "mlx_audio", "mlx_whisper", "numpy", "pyaudio", "pynput", "rumps", "tqdm"]
 
 if "py2app" in sys.argv:
     # py2app (через modulegraph) использует устаревший imp.find_module, который
@@ -101,6 +101,7 @@ setup_kwargs = {
     "description": "Офлайн-приложение диктовки для macOS на базе mlx_whisper.",
     "long_description": README,
     "long_description_content_type": "text/markdown",
+    "data_files": [("", ["models.json"])],
     "options": {"py2app": OPTIONS},
 }
 

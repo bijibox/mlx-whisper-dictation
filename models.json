@@ -1,0 +1,12 @@
+{
+  "mlx-whisper": [
+    "mlx-community/whisper-large-v3-turbo",
+    "mlx-community/whisper-large-v3-mlx",
+    "mlx-community/whisper-turbo"
+  ],
+  "mlx-audio": [
+    "mlx-community/Qwen3-ASR-1.7B-8bit",
+    "mlx-community/VibeVoice-ASR-8bit",
+    "mlx-community/whisper-large-v3-mlx"
+  ]
+}
