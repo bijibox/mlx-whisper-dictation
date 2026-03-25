@@ -385,12 +385,49 @@ class TestEventKeyNameStatic:
         assert app_module._event_key_name_static(self._make_event(53)) == "esc"
 
     def test_character_key(self, app_module):
-        """Обычная буквенная клавиша должна вернуть символ в нижнем регистре."""
+        """Keycode 0 (A на US QWERTY) должен вернуть 'a' независимо от characters."""
+        assert app_module._event_key_name_static(self._make_event(0, "T")) == "a"
+
+    def test_character_key_fallback(self, app_module, monkeypatch):
+        """При недоступном Carbon API должен использоваться charactersIgnoringModifiers."""
+        monkeypatch.setattr(app_module, "_keycode_to_char", lambda kc: None)
         assert app_module._event_key_name_static(self._make_event(0, "T")) == "t"
 
     def test_empty_characters(self, app_module):
         """Пустые characters должны вернуть пустую строку."""
         assert app_module._event_key_name_static(self._make_event(999, "")) == ""
+
+    def test_keycode_to_char_ignores_layout(self, app_module, monkeypatch):
+        """Keycode 50 (backtick) должен вернуть ` даже если characters = ё (русская раскладка)."""
+        monkeypatch.setattr(app_module, "_keycode_to_char", lambda kc: "`" if kc == 50 else None)
+        assert app_module._event_key_name_static(self._make_event(50, "ё")) == "`"
+
+    def test_keycode_to_char_letter_a(self, app_module, monkeypatch):
+        """Keycode 0 (a) должен вернуть a даже если characters = ф (русская раскладка)."""
+        monkeypatch.setattr(app_module, "_keycode_to_char", lambda kc: "a" if kc == 0 else None)
+        assert app_module._event_key_name_static(self._make_event(0, "ф")) == "a"
+
+    def test_keycode_to_char_fallback_on_failure(self, app_module, monkeypatch):
+        """При ошибке _keycode_to_char должен использоваться fallback на charactersIgnoringModifiers."""
+        monkeypatch.setattr(app_module, "_keycode_to_char", lambda kc: None)
+        assert app_module._event_key_name_static(self._make_event(50, "x")) == "x"
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="Carbon API только на macOS")
+    def test_keycode_to_char_real_backtick(self, app_module):
+        """На macOS _keycode_to_char(50) должен вернуть символ backtick."""
+        result = app_module._keycode_to_char(50)
+        assert result == "`"
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="Carbon API только на macOS")
+    def test_keycode_to_char_real_letter_a(self, app_module):
+        """На macOS _keycode_to_char(0) должен вернуть 'a'."""
+        result = app_module._keycode_to_char(0)
+        assert result == "a"
+
+    def test_carbon_unavailable_flag(self, app_module, monkeypatch):
+        """При _CARBON_AVAILABLE=False _keycode_to_char должен вернуть None."""
+        monkeypatch.setattr(app_module, "_CARBON_AVAILABLE", False)
+        assert app_module._keycode_to_char(50) is None
 
 
 class TestModifierConstants:
@@ -413,3 +450,315 @@ class TestModifierConstants:
         assert "alt" in order
         assert "shift" in order
         assert "cmd" in order
+
+
+class TestCheckKeyDown:
+    """Тесты метода _check_key_down, возвращающего bool."""
+
+    def _make_fake_app(self):
+        """Создаёт фейковый app с toggle."""
+
+        class FakeApp:
+            def __init__(self):
+                self.toggle_count = 0
+
+            def toggle(self):
+                self.toggle_count += 1
+
+        return FakeApp()
+
+    def _make_event(self, key_code, characters=""):
+        """Создаёт фейковый NSEvent."""
+
+        class FakeEvent:
+            def __init__(self, kc, chars):
+                self._key_code = kc
+                self._chars = chars
+
+            def keyCode(self):  # noqa: N802
+                return self._key_code
+
+            def charactersIgnoringModifiers(self):  # noqa: N802
+                return self._chars
+
+        return FakeEvent(key_code, characters)
+
+    def test_returns_true_when_hotkey_matches(self, app_module, monkeypatch):
+        """Должен вернуть True и вызвать toggle при совпадении хоткея."""
+        monkeypatch.setattr(app_module, "_keycode_to_char", lambda kc: "`" if kc == 50 else None)
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        listener.pressed_modifier_names.add("alt_l")
+
+        result = listener._check_key_down(self._make_event(50, "`"))
+
+        assert result is True
+        assert fake_app.toggle_count == 1
+        assert listener.triggered is True
+
+    def test_returns_false_when_no_match(self, app_module, monkeypatch):
+        """Должен вернуть False когда клавиша не совпадает."""
+        monkeypatch.setattr(app_module, "_keycode_to_char", lambda kc: "a" if kc == 0 else None)
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        listener.pressed_modifier_names.add("alt_l")
+
+        result = listener._check_key_down(self._make_event(0, "a"))
+
+        assert result is False
+        assert fake_app.toggle_count == 0
+
+    def test_returns_false_when_modifiers_not_pressed(self, app_module, monkeypatch):
+        """Должен вернуть False когда модификаторы не зажаты."""
+        monkeypatch.setattr(app_module, "_keycode_to_char", lambda kc: "`" if kc == 50 else None)
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+
+        result = listener._check_key_down(self._make_event(50, "`"))
+
+        assert result is False
+        assert fake_app.toggle_count == 0
+
+    def test_returns_false_when_already_triggered(self, app_module, monkeypatch):
+        """Должен вернуть False при повторном срабатывании (защита от удержания)."""
+        monkeypatch.setattr(app_module, "_keycode_to_char", lambda kc: "`" if kc == 50 else None)
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        listener.pressed_modifier_names.add("alt_l")
+        listener.triggered = True
+
+        result = listener._check_key_down(self._make_event(50, "`"))
+
+        assert result is False
+        assert fake_app.toggle_count == 0
+
+    def test_modifier_only_hotkey_returns_false(self, app_module):
+        """Для хоткея из одних модификаторов _check_key_down всегда False."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "cmd+alt")
+
+        result = listener._check_key_down(self._make_event(0, "a"))
+
+        assert result is False
+
+
+class TestCGEventTapCallback:
+    """Тесты callback-а CGEventTap для подавления хоткея."""
+
+    def _make_fake_app(self):
+        """Создаёт фейковый app с toggle."""
+
+        class FakeApp:
+            def __init__(self):
+                self.toggle_count = 0
+
+            def toggle(self):
+                self.toggle_count += 1
+
+        return FakeApp()
+
+    def test_suppresses_event_when_hotkey_matches(self, app_module, monkeypatch):
+        """Callback должен вернуть None когда хоткей сработал."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        # Подменяем _check_key_down и _ns_event_from_cgevent через monkeypatch на инстансе
+        monkeypatch.setattr(listener, "_check_key_down", lambda event: True)
+        monkeypatch.setattr(listener, "_ns_event_from_cgevent", lambda cg: object())
+
+        sentinel = object()  # cg_event
+        result = listener._cgevent_tap_callback(None, app_module.Quartz.kCGEventKeyDown, sentinel, None)
+
+        assert result is None
+
+    def test_passes_event_when_no_match(self, app_module, monkeypatch):
+        """Callback должен вернуть cg_event когда хоткей не совпал."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        monkeypatch.setattr(listener, "_check_key_down", lambda event: False)
+        monkeypatch.setattr(listener, "_ns_event_from_cgevent", lambda cg: object())
+
+        sentinel = object()
+        result = listener._cgevent_tap_callback(None, app_module.Quartz.kCGEventKeyDown, sentinel, None)
+
+        assert result is sentinel
+
+    def test_reenables_on_timeout(self, app_module, monkeypatch):
+        """При kCGEventTapDisabledByTimeout должен включить tap обратно."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+
+        enabled_calls = []
+        monkeypatch.setattr(app_module.Quartz, "CGEventTapEnable", lambda tap, enable: enabled_calls.append((tap, enable)))
+        listener._event_tap = "fake_tap"
+
+        sentinel = object()
+        result = listener._cgevent_tap_callback(
+            None, app_module.Quartz.kCGEventTapDisabledByTimeout, sentinel, None
+        )
+
+        assert result is sentinel
+        assert enabled_calls == [("fake_tap", True)]
+
+    def test_handles_ns_event_conversion_failure(self, app_module, monkeypatch):
+        """При неудачной конвертации CGEvent→NSEvent должен пропустить событие."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        monkeypatch.setattr(listener, "_ns_event_from_cgevent", lambda cg: None)
+
+        sentinel = object()
+        result = listener._cgevent_tap_callback(None, app_module.Quartz.kCGEventKeyDown, sentinel, None)
+
+        assert result is sentinel
+
+    def test_ns_event_from_cgevent_returns_none_on_exception(self, app_module, monkeypatch):
+        """_ns_event_from_cgevent должен вернуть None при исключении."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+
+        # Создаём фейковый appkit, у которого NSEvent.eventWithCGEvent_ бросает исключение
+        class FakeNSEvent:
+            @staticmethod
+            def eventWithCGEvent_(cg):  # noqa: N802
+                raise RuntimeError("conversion failed")
+
+        class FakeAppKit:
+            NSEvent = FakeNSEvent
+
+        listener.appkit = FakeAppKit()
+        result = listener._ns_event_from_cgevent("fake_cg_event")
+
+        assert result is None
+
+
+class TestGlobalKeyListenerStartStop:
+    """Тесты запуска и остановки GlobalKeyListener с CGEventTap."""
+
+    def _make_fake_app(self):
+        """Создаёт фейковый app."""
+
+        class FakeApp:
+            def toggle(self):
+                pass
+
+        return FakeApp()
+
+    @staticmethod
+    def _make_fake_appkit():
+        """Создаёт фейковый appkit с NSEvent для подмены listener.appkit."""
+        monitors_created = []
+        monitors_removed = []
+
+        class FakeNSEvent:
+            NSEventMaskFlagsChanged = 1 << 12
+            NSEventMaskKeyDown = 1 << 10
+
+            @staticmethod
+            def addGlobalMonitorForEventsMatchingMask_handler_(mask, handler):  # noqa: N802
+                monitors_created.append(("global", mask))
+                return f"monitor_{mask}"
+
+            @staticmethod
+            def removeMonitor_(monitor):  # noqa: N802
+                monitors_removed.append(monitor)
+
+        class FakeAppKit:
+            NSEvent = FakeNSEvent
+            NSEventMaskFlagsChanged = FakeNSEvent.NSEventMaskFlagsChanged
+            NSEventMaskKeyDown = FakeNSEvent.NSEventMaskKeyDown
+
+        return FakeAppKit(), monitors_created, monitors_removed
+
+    def test_start_uses_cgeventtap_when_available(self, app_module, monkeypatch):
+        """При доступном CGEventTap не должен создавать NSEvent key_down_monitor."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        fake_appkit, monitors_created, _ = self._make_fake_appkit()
+        listener.appkit = fake_appkit
+
+        # Подменяем Quartz функции
+        fake_tap = "fake_mach_port"
+        monkeypatch.setattr(app_module.Quartz, "CGEventTapCreate", lambda *args, **kwargs: fake_tap)
+        monkeypatch.setattr(app_module.Quartz, "CFMachPortCreateRunLoopSource", lambda *args: "fake_source")
+        monkeypatch.setattr(app_module.Quartz, "CFRunLoopGetCurrent", lambda: "fake_run_loop")
+        monkeypatch.setattr(app_module.Quartz, "CFRunLoopAddSource", lambda *args: None)
+        monkeypatch.setattr(app_module.Quartz, "CGEventTapEnable", lambda *args: None)
+
+        listener.start()
+
+        assert listener._event_tap == fake_tap
+        assert listener._tap_source == "fake_source"
+        assert listener._tap_run_loop == "fake_run_loop"
+        assert listener.key_down_monitor is None  # Не должен создаваться NSEvent monitor
+        assert listener.flags_monitor is not None  # Flags monitor должен быть создан
+        # Должен быть только один NSEvent monitor — для flags
+        assert len(monitors_created) == 1
+
+    def test_start_falls_back_to_nsevent_when_tap_unavailable(self, app_module, monkeypatch):
+        """При недоступном CGEventTap должен использовать NSEvent monitor."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        fake_appkit, monitors_created, _ = self._make_fake_appkit()
+        listener.appkit = fake_appkit
+
+        # CGEventTapCreate возвращает None — нет разрешения Accessibility
+        monkeypatch.setattr(app_module.Quartz, "CGEventTapCreate", lambda *args, **kwargs: None)
+
+        listener.start()
+
+        assert listener._event_tap is None
+        assert listener.key_down_monitor is not None
+        assert listener.flags_monitor is not None
+        assert len(monitors_created) == 2  # flags + key_down
+
+    def test_stop_cleans_up_cgeventtap(self, app_module, monkeypatch):
+        """stop() должен корректно очистить ресурсы CGEventTap."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        fake_appkit, _, monitors_removed = self._make_fake_appkit()
+        listener.appkit = fake_appkit
+
+        # Симулируем состояние после start() с CGEventTap
+        listener._event_tap = "fake_tap"
+        listener._tap_source = "fake_source"
+        listener._tap_run_loop = "fake_run_loop"
+        listener.flags_monitor = "fake_flags_monitor"
+
+        disable_calls = []
+        remove_source_calls = []
+
+        monkeypatch.setattr(
+            app_module.Quartz, "CGEventTapEnable",
+            lambda tap, enable: disable_calls.append((tap, enable)),
+        )
+        monkeypatch.setattr(
+            app_module.Quartz, "CFRunLoopRemoveSource",
+            lambda *args: remove_source_calls.append(args),
+        )
+
+        listener.stop()
+
+        assert listener._event_tap is None
+        assert listener._tap_source is None
+        assert listener._tap_run_loop is None
+        assert listener.flags_monitor is None
+        assert disable_calls == [("fake_tap", False)]
+        assert len(remove_source_calls) == 1
+        assert monitors_removed == ["fake_flags_monitor"]
+
+    def test_stop_cleans_up_nsevent_fallback(self, app_module):
+        """stop() должен корректно очистить NSEvent мониторы (фоллбэк режим)."""
+        fake_app = self._make_fake_app()
+        listener = app_module.GlobalKeyListener(fake_app, "alt+`")
+        fake_appkit, _, monitors_removed = self._make_fake_appkit()
+        listener.appkit = fake_appkit
+
+        # Симулируем состояние после start() без CGEventTap
+        listener.key_down_monitor = "fake_key_monitor"
+        listener.flags_monitor = "fake_flags_monitor"
+        listener._event_tap = None
+
+        listener.stop()
+
+        assert listener.key_down_monitor is None
+        assert listener.flags_monitor is None
+        assert set(monitors_removed) == {"fake_key_monitor", "fake_flags_monitor"}

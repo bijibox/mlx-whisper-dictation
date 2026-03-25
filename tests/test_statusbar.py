@@ -16,6 +16,7 @@ class FakeRecorder:
         """Инициализирует фейковый рекордер."""
         self.started = False
         self.stopped = False
+        self.cancelled = False
         self.last_language = None
         self.input_device = None
         self.transcriber = type(
@@ -51,6 +52,10 @@ class FakeRecorder:
     def stop(self):
         """Имитирует остановку записи."""
         self.stopped = True
+
+    def cancel(self):
+        """Имитирует отмену записи."""
+        self.cancelled = True
 
 
 @pytest.fixture
@@ -404,3 +409,85 @@ class TestStatusBarHotkeys:
         assert app._secondary_key_combination == ""
         assert "не задан" in app.secondary_hotkey_item.title
         assert calls == [["cmd_l+alt"]]
+
+
+class TestCancelRecording:
+    """Тесты отмены записи через Escape."""
+
+    def test_cancel_recording_resets_state_to_idle(self, make_app, patched_app_module):
+        """cancel_recording должен вернуть состояние в idle."""
+        app, recorder = make_app(languages=["ru"])
+        app.start_app(None)
+        assert app.state == patched_app_module.STATUS_RECORDING
+        assert app.started is True
+
+        app.cancel_recording()
+
+        assert app.state == patched_app_module.STATUS_IDLE
+        assert app.started is False
+        assert recorder.cancelled is True
+
+    def test_cancel_recording_when_not_recording_is_noop(self, make_app, patched_app_module):
+        """cancel_recording при state=idle не должен менять состояние."""
+        app, recorder = make_app(languages=["ru"])
+        assert app.started is False
+
+        app.cancel_recording()
+
+        assert app.state == patched_app_module.STATUS_IDLE
+        assert recorder.cancelled is False
+
+    def test_cancel_recording_restores_menu_callbacks(self, make_app, patched_app_module):
+        """После отмены записи пункт 'Начать запись' должен быть активен."""
+        app, _ = make_app(languages=["ru"])
+        app.start_app(None)
+
+        app.cancel_recording()
+
+        start_item = patched_app_module.cast("Any", app.menu)["Начать запись"]
+        stop_item = patched_app_module.cast("Any", app.menu)["Остановить запись"]
+        assert start_item.callback is not None
+        assert stop_item.callback is None
+
+    def test_handle_escape_key_cancels_during_recording(self, make_app, patched_app_module):
+        """Нажатие Escape (keycode 53) во время записи должно вызвать cancel_recording."""
+        app, recorder = make_app(languages=["ru"])
+        app.start_app(None)
+
+        class FakeEscEvent:
+            def keyCode(self):  # noqa: N802
+                return 53
+
+        app._handle_escape_key(FakeEscEvent())
+
+        assert app.started is False
+        assert app.state == patched_app_module.STATUS_IDLE
+        assert recorder.cancelled is True
+
+    def test_handle_escape_key_ignores_when_idle(self, make_app, patched_app_module):
+        """Escape при state=idle не должен вызывать cancel_recording."""
+        app, recorder = make_app(languages=["ru"])
+
+        class FakeEscEvent:
+            def keyCode(self):  # noqa: N802
+                return 53
+
+        app._handle_escape_key(FakeEscEvent())
+
+        assert app.state == patched_app_module.STATUS_IDLE
+        assert recorder.cancelled is False
+
+    def test_handle_non_escape_key_ignores_during_recording(self, make_app, patched_app_module):
+        """Нажатие не-Escape клавиши во время записи не должно отменять запись."""
+        app, recorder = make_app(languages=["ru"])
+        app.start_app(None)
+
+        class FakeOtherKeyEvent:
+            def keyCode(self):  # noqa: N802
+                return 36  # Enter
+
+        app._handle_escape_key(FakeOtherKeyEvent())
+
+        assert app.started is True
+        assert app.state == patched_app_module.STATUS_RECORDING
+        assert recorder.cancelled is False
