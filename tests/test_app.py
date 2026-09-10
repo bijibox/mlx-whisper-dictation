@@ -600,6 +600,25 @@ def test_multilingual_model_exposes_five_languages_and_restores_default(monkeypa
     assert controller.languages == ["ru"]
 
 
+def test_selecting_russian_whisper_updates_model_language_and_snapshot(monkeypatch):
+    """Выбор русской Whisper после английского обновляет диктовку и статус menu bar."""
+    controller, _recorder, transcriber = make_controller(monkeypatch)
+    controller.change_model(Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL)
+    controller.change_language("en")
+
+    controller.change_model(Config.WHISPER_RUSSIAN_MODEL_REPO)
+
+    assert transcriber.model_name == Config.WHISPER_RUSSIAN_MODEL_REPO
+    assert controller.model_repo == Config.WHISPER_RUSSIAN_MODEL_REPO
+    assert controller.languages == ["ru"]
+    assert controller.current_language == "ru"
+    assert controller.snapshot().model_name == "whisper-large-v3-russian"
+    controller.change_model(Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL)
+    controller.change_language("en")
+    assert controller.current_language == "en"
+
+
+
 def test_subscribe_receives_state_transitions(monkeypatch):
     """Подписчик должен получать новые snapshot при смене состояния."""
     controller, recorder, _transcriber = make_controller(monkeypatch)

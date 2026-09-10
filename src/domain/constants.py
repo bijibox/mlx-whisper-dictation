@@ -10,6 +10,8 @@ class Config:
     """Константы и пресеты приложения Dictator."""
 
     DEFAULT_MODEL_NAME = "mlx-community/whisper-large-v3-turbo"
+    WHISPER_RUSSIAN_MODEL_REPO = "antony66/whisper-large-v3-russian"
+    WHISPER_RUSSIAN_REVISION = "3c24e46392ff376009a176ad290fe83e368edf7a"
     GIGAAM_MODEL_REPO = "handy-computer/gigaam-v3-e2e-rnnt-gguf"
     GIGAAM_MODEL_FILENAME = "gigaam-v3-e2e-rnnt-F16.gguf"
     GIGAAM_MULTILINGUAL_REPO = "ai-sage/GigaAM-Multilingual"
@@ -19,6 +21,7 @@ class Config:
     MODEL_PRESETS: ClassVar[list[str]] = [
         "mlx-community/whisper-large-v3-turbo",
         "mlx-community/whisper-large-v3-mlx",
+        WHISPER_RUSSIAN_MODEL_REPO,
         "mlx-community/whisper-turbo",
         "mlx-community/Qwen3-ASR-1.7B-8bit",
         GIGAAM_MODEL_REPO,
@@ -217,6 +220,8 @@ class Config:
     @staticmethod
     def asr_model_supported_languages(model_repo: str) -> tuple[str, ...] | None:
         """Возвращает фиксированный список языков модели, если он известен."""
+        if model_repo.strip().lower() == Config.WHISPER_RUSSIAN_MODEL_REPO.lower():
+            return ("ru",)
         if model_repo.strip().lower() == Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL.lower():
             return Config.GIGAAM_MULTILINGUAL_LANGUAGES
         return None

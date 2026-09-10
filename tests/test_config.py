@@ -123,6 +123,13 @@ def test_gigaam_preset_uses_exact_fp16_filename_in_ui():
     assert Config.asr_model_display_name(Config.GIGAAM_MODEL_REPO) == "gigaam-v3-e2e-rnnt-F16.gguf"
 
 
+def test_whisper_russian_preset_has_exact_name_and_russian_language():
+    """Русская модель доступна для выбора с однозначным именем в меню."""
+    assert "antony66/whisper-large-v3-russian" in Config.MODEL_PRESETS
+    assert Config.asr_model_display_name(Config.WHISPER_RUSSIAN_MODEL_REPO) == "whisper-large-v3-russian"
+    assert Config.asr_model_supported_languages(Config.WHISPER_RUSSIAN_MODEL_REPO) == ("ru",)
+
+
 def test_gigaam_multilingual_preset_uses_large_ctc_and_five_languages():
     """В список диктовки входит large_ctc, но не encoder-only large_ssl."""
     assert Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL in Config.MODEL_PRESETS

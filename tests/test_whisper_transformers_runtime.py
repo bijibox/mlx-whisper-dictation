@@ -1,0 +1,182 @@
+"""Сценарии локального распознавания Transformers Whisper."""
+
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from src.domain.constants import Config
+from src.infrastructure import whisper_transformers_runtime as runtime
+
+
+@pytest.fixture(autouse=True)
+def isolated_cache(monkeypatch):
+    """Не оставляет модели в памяти между тестовыми сценариями."""
+    monkeypatch.setattr(runtime, "_MODEL_CACHE", {})
+
+
+def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" Привет ",)):
+    """Подменяет загрузку и инференс, сохраняя аудио и параметры вызовов."""
+    calls = SimpleNamespace(loads=[], chunks=[], generation=[], transfers=[], cleanup=[])
+
+    class FakeTensor:
+        def to(self, *, device, dtype=None):
+            calls.transfers.append((device, dtype))
+            return self
+
+    class FakeProcessor:
+        tokenizer = SimpleNamespace(all_special_ids=[50257, 50258, 50263, 50360, 50364])
+
+        def __call__(self, audio, **kwargs):
+            calls.chunks.append((audio.copy(), kwargs))
+            return SimpleNamespace(input_features=FakeTensor(), attention_mask=FakeTensor())
+
+        def batch_decode(self, ids, *, skip_special_tokens):
+            assert skip_special_tokens is True
+            assert ids == [[50258, 50263, 50360, 50364, 10, 20, 50257]]
+            return [texts[(len(calls.generation) - 1) % len(texts)]]
+
+    class FakeModel:
+        config = SimpleNamespace(max_target_positions=448)
+
+        def to(self, device):
+            calls.transfers.append((device, "model"))
+            return self
+
+        def eval(self):
+            return self
+
+        def generate(self, **kwargs):
+            calls.generation.append(kwargs)
+            return SimpleNamespace(cpu=lambda: SimpleNamespace(tolist=lambda: [[50258, 50263, 50360, 50364, 10, 20, 50257]]))
+
+    def load(kind, repo, **kwargs):
+        calls.loads.append((kind, repo, kwargs))
+        return FakeModel() if kind == "model" else FakeProcessor()
+
+    fake_transformers = SimpleNamespace(
+        WhisperForConditionalGeneration=SimpleNamespace(from_pretrained=lambda repo, **kwargs: load("model", repo, **kwargs)),
+        AutoProcessor=SimpleNamespace(from_pretrained=lambda repo, **kwargs: load("processor", repo, **kwargs)),
+    )
+    fake_torch = SimpleNamespace(
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps_available, is_macos_or_newer=lambda *_args: macos14)),
+        mps=SimpleNamespace(empty_cache=lambda: calls.cleanup.append("mps")),
+        float16="float16",
+        float32="float32",
+        bfloat16="bfloat16",
+        inference_mode=nullcontext,
+    )
+    monkeypatch.setattr(runtime, "import_module", lambda name: {"torch": fake_torch, "transformers": fake_transformers}[name])
+    return calls
+
+
+@pytest.mark.parametrize(("mps_available", "device", "dtype"), [(True, "mps", "float16"), (False, "cpu", "float32")])
+def test_local_loader_uses_pinned_safetensors_and_available_device(monkeypatch, mps_available, device, dtype):
+    """На Apple Silicon выбирается MPS/FP16, без MPS доступен CPU/FP32."""
+    calls = install_runtime(monkeypatch, mps_available=mps_available)
+
+    result = runtime.run_transformers_whisper_transcription(np.ones(16000), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+
+    assert result["text"] == "Привет"
+    assert result["total_tokens"] == 2
+    loads = {kind: (repo, kwargs) for kind, repo, kwargs in calls.loads}
+    assert loads["model"] == (
+        "antony66/whisper-large-v3-russian",
+        {
+            "revision": "3c24e46392ff376009a176ad290fe83e368edf7a",
+            "dtype": dtype,
+            "use_safetensors": True,
+            "attn_implementation": "sdpa",
+        },
+    )
+    assert loads["processor"] == (
+        Config.WHISPER_RUSSIAN_MODEL_REPO,
+        {"revision": Config.WHISPER_RUSSIAN_REVISION},
+    )
+    assert (device, "model") in calls.transfers
+    assert (device, dtype) in calls.transfers
+    assert (device, None) in calls.transfers
+    assert calls.generation[0]["language"] == "ru"
+    assert calls.generation[0]["task"] == "transcribe"
+    assert calls.generation[0]["do_sample"] is False
+    assert calls.generation[0]["num_beams"] == 5
+    assert calls.generation[0]["return_timestamps"] is False
+    assert calls.generation[0]["max_length"] == 448
+
+
+@pytest.mark.parametrize("model_repo", [Config.WHISPER_RUSSIAN_MODEL_REPO])
+@pytest.mark.parametrize("sample_count", [16000, 480000, 480123, 960000])
+def test_all_audio_reaches_model_including_tail(monkeypatch, sample_count, model_repo):
+    """Записи на границе 30 секунд и длиннее сохраняют все входные сэмплы."""
+    calls = install_runtime(monkeypatch, texts=("первая часть", "хвост"))
+    audio = np.arange(sample_count, dtype=np.float64)
+
+    result = runtime.run_transformers_whisper_transcription(audio, model_repo, "ru")
+
+    np.testing.assert_array_equal(np.concatenate([chunk for chunk, _kwargs in calls.chunks]), audio.astype(np.float32))
+    assert all(chunk.dtype == np.float32 and chunk.flags.c_contiguous for chunk, _kwargs in calls.chunks)
+    assert all(len(chunk) <= 480000 for chunk, _kwargs in calls.chunks)
+    assert all(
+        kwargs == {"sampling_rate": 16000, "return_tensors": "pt", "return_attention_mask": True}
+        for _chunk, kwargs in calls.chunks
+    )
+    assert result["text"] == ("первая часть" if sample_count <= 480000 else "первая часть хвост")
+    assert result["segments"][0]["start"] == 0
+    assert result["segments"][-1]["end"] == sample_count / 16000
+    assert result["total_tokens"] == 2 * len(calls.chunks)
+    if sample_count > 480000:
+        assert result["segments"][1]["start"] == 30
+
+
+@pytest.mark.parametrize("language", [None, "ru", "ru-RU", "russian", "en"])
+def test_russian_preset_uses_russian_prompt(monkeypatch, language):
+    """Автоязык и ранее выбранный английский не переключают русскую модель на перевод."""
+    calls = install_runtime(monkeypatch)
+    result = runtime.run_transformers_whisper_transcription(np.ones(100), Config.WHISPER_RUSSIAN_MODEL_REPO, language)
+    assert result["language"] == "ru"
+    assert calls.generation[0]["language"] == "ru"
+
+
+def test_empty_audio_does_not_import_or_load_model(monkeypatch):
+    """Пустая запись не запускает скачивание весов и импорт PyTorch."""
+    monkeypatch.setattr(runtime, "import_module", lambda _name: pytest.fail("Пустое аудио не требует runtime"))
+    result = runtime.run_transformers_whisper_transcription([], Config.WHISPER_RUSSIAN_MODEL_REPO, None)
+    assert result == {"text": "", "language": "ru", "segments": [], "total_tokens": 0}
+
+
+def test_blank_chunk_does_not_add_separator_to_text(monkeypatch):
+    """Пустой результат части не добавляет лишние пробелы в диктовку."""
+    install_runtime(monkeypatch, texts=(" ", "хвост"))
+    result = runtime.run_transformers_whisper_transcription(np.ones(480123), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+    assert result["text"] == "хвост"
+
+
+@pytest.mark.parametrize("mps_available", [True, False])
+def test_reuses_model_and_reloads_after_release(monkeypatch, mps_available):
+    """Модель кэшируется между диктовками и выгружается перед переходом на другой backend."""
+    calls = install_runtime(monkeypatch, mps_available=mps_available)
+    for _ in range(2):
+        runtime.run_transformers_whisper_transcription(np.ones(100), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+    assert len(calls.loads) == 2
+
+    runtime.release_transformers_whisper_runtime()
+    runtime.release_transformers_whisper_runtime()
+    assert runtime._MODEL_CACHE == {}
+    assert calls.cleanup == (["mps"] if mps_available else [])
+
+    runtime.run_transformers_whisper_transcription(np.ones(100), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+    assert len(calls.loads) == 4
+
+
+def test_missing_dependencies_can_be_retried(monkeypatch):
+    """Ошибка загрузки не отравляет кэш и не блокирует следующую диктовку."""
+    def unavailable(_name):
+        raise ImportError("Нет PyTorch")
+
+    monkeypatch.setattr(runtime, "import_module", unavailable)
+    with pytest.raises(RuntimeError, match="uv sync --dev"):
+        runtime.run_transformers_whisper_transcription(np.ones(100), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+    assert runtime._MODEL_CACHE == {}
+
+    install_runtime(monkeypatch)
+    assert runtime.run_transformers_whisper_transcription(np.ones(100), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")["text"] == "Привет"

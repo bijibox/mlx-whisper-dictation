@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from src.domain.constants import Config
 from src.infrastructure import asr_runtime as asr_runtime_module
 
@@ -11,6 +12,27 @@ def make_audio(seconds=1.0, amplitude=0.01):
     """Создает искусственный аудиосигнал заданной длины и амплитуды."""
     samples = int(16000 * seconds)
     return np.full(samples, amplitude, dtype=np.float32)
+
+
+@pytest.mark.parametrize("model", [" ANTONY66/whisper-large-v3-russian "])
+def test_whisper_dispatch_uses_transformers_and_releases_before_mlx(monkeypatch, model):
+    """Исходные Safetensors идут в Transformers, а следующая MLX-модель освобождает их память."""
+    calls: list[object] = []
+
+    def transcribe(audio_data, model_name, language):
+        calls.append((audio_data, model_name, language))
+        return {"text": "русская модель"}
+
+    monkeypatch.setattr(asr_runtime_module, "run_transformers_whisper_transcription", transcribe)
+    monkeypatch.setattr(asr_runtime_module, "release_transformers_whisper_runtime", lambda: calls.append("release"))
+    monkeypatch.setattr(asr_runtime_module, "run_whisper_transcription", lambda *_args: calls.append("mlx"))
+    audio = make_audio()
+
+    assert asr_runtime_module.run_asr_transcription(audio, model, "ru") == {"text": "русская модель"}
+    assert calls == [(audio, model, "ru")]
+    asr_runtime_module.run_asr_transcription(audio, Config.DEFAULT_MODEL_NAME, "ru")
+    assert calls[1:] == ["release", "mlx"]
+
 
 
 def test_run_asr_transcription_dispatches_to_qwen_backend(monkeypatch):

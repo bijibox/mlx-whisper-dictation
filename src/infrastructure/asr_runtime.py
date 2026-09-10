@@ -29,6 +29,11 @@ from .gigaam_multilingual_runtime import (
     is_gigaam_multilingual_large_ctc_model,
     run_gigaam_multilingual_transcription,
 )
+from .whisper_transformers_runtime import (
+    is_transformers_whisper_model,
+    release_transformers_whisper_runtime,
+    run_transformers_whisper_transcription,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -390,6 +395,9 @@ def run_gigaam_transcription(audio_data: Any, model_name: str, language: str | N
 
 def run_asr_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
     """Выбирает подходящий локальный ASR backend по имени модели."""
+    if is_transformers_whisper_model(model_name):
+        return run_transformers_whisper_transcription(audio_data, model_name, language)
+    release_transformers_whisper_runtime()
     if is_gigaam_multilingual_large_ctc_model(model_name):
         return run_gigaam_multilingual_transcription(audio_data, model_name, language)
     if is_gigaam_asr_model(model_name):

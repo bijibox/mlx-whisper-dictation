@@ -1,0 +1,171 @@
+"""Локальный runtime пресетов Whisper в формате Transformers/Safetensors на MPS/CPU."""
+
+from __future__ import annotations
+
+import gc
+import logging
+import threading
+from dataclasses import dataclass
+from importlib import import_module
+from typing import Any
+
+import numpy as np
+
+from ..domain.constants import Config
+
+LOGGER = logging.getLogger(__name__)
+_MAX_AUDIO_SECONDS = 30
+_RUN_LOCK = threading.Lock()
+
+
+@dataclass
+class WhisperTransformersRuntime:
+    """Хранит загруженную модель, процессор и параметры локального устройства."""
+
+    model: Any
+    processor: Any
+    torch: Any
+    device: str
+    dtype: Any
+
+
+@dataclass(frozen=True)
+class _ModelPreset:
+    """Фиксирует источник весов и отличия локального запуска Whisper-пресета."""
+
+    repo: str
+    revision: str
+    force_russian: bool = False
+
+
+_MODEL_PRESETS = {
+    Config.WHISPER_RUSSIAN_MODEL_REPO.lower(): _ModelPreset(
+        Config.WHISPER_RUSSIAN_MODEL_REPO,
+        Config.WHISPER_RUSSIAN_REVISION,
+        force_russian=True,
+    ),
+}
+_MODEL_CACHE: dict[str, WhisperTransformersRuntime] = {}
+
+
+def is_transformers_whisper_model(model_name: str) -> bool:
+    """Отличает исходный Transformers checkpoint от моделей в формате MLX."""
+    return model_name.strip().lower() in _MODEL_PRESETS
+
+
+def load_transformers_whisper_runtime(model_name: str) -> WhisperTransformersRuntime:
+    """Загружает зафиксированные Safetensors с подходящей для устройства точностью."""
+    preset = _MODEL_PRESETS[model_name.strip().lower()]
+    try:
+        torch = import_module("torch")
+        transformers = import_module("transformers")
+    except ImportError as error:
+        raise RuntimeError(
+            "Для Whisper в формате Transformers нужны torch и transformers. Выполните `uv sync --dev`."
+        ) from error
+
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    dtype = torch.float16 if device == "mps" else torch.float32
+    LOGGER.info("🧠 Загрузка %s: устройство=%s, точность=%s", preset.repo, device, dtype)
+    processor = transformers.AutoProcessor.from_pretrained(
+        preset.repo,
+        revision=preset.revision,
+    )
+    model = transformers.WhisperForConditionalGeneration.from_pretrained(
+        preset.repo,
+        revision=preset.revision,
+        dtype=dtype,
+        use_safetensors=True,
+        attn_implementation="sdpa",
+    )
+    model.to(device)
+    model.eval()
+    LOGGER.info("🧠 %s загружена: устройство=%s, точность=%s", preset.repo, device, dtype)
+    return WhisperTransformersRuntime(model=model, processor=processor, torch=torch, device=device, dtype=dtype)
+
+
+def _release_cached_models(keep_model: str | None = None) -> None:
+    """Под блокировкой runtime освобождает веса всех пресетов, кроме выбранного."""
+    for model_repo in tuple(_MODEL_CACHE):
+        if model_repo == keep_model:
+            continue
+        cached = _MODEL_CACHE.pop(model_repo)
+        torch, device = cached.torch, cached.device
+        del cached
+        gc.collect()
+        if device == "mps":
+            torch.mps.empty_cache()
+
+
+def release_transformers_whisper_runtime() -> None:
+    """Освобождает Transformers Whisper перед распознаванием другим ASR-backend."""
+    with _RUN_LOCK:
+        _release_cached_models()
+
+
+def _get_cached_runtime(model_repo: str) -> WhisperTransformersRuntime:
+    """Под блокировкой runtime загружает и сохраняет выбранный пресет."""
+    _release_cached_models(keep_model=model_repo)
+    runtime = _MODEL_CACHE.get(model_repo)
+    if runtime is None:
+        runtime = load_transformers_whisper_runtime(model_repo)
+        _MODEL_CACHE[model_repo] = runtime
+    return runtime
+
+
+def run_transformers_whisper_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
+    """Распознаёт речь из памяти, сохраняя язык и все 30-секундные части записи."""
+    preset = _MODEL_PRESETS[model_name.strip().lower()]
+    normalized_language = language.strip().lower().replace("_", "-").split("-", maxsplit=1)[0] if language else None
+    normalized_language = normalized_language or None
+    if preset.force_russian:
+        if normalized_language not in {None, "ru", "russian"}:
+            LOGGER.warning("🧠 Whisper Large V3 Russian использует русский язык; настройка %s игнорируется", language)
+        normalized_language = "ru"
+    audio = np.ascontiguousarray(np.asarray(audio_data, dtype=np.float32).reshape(-1))
+    result: dict[str, Any] = {"text": "", "language": normalized_language, "segments": [], "total_tokens": 0}
+    if not audio.size:
+        return result
+
+    text_parts: list[str] = []
+    chunk_samples = Config.AUDIO_SAMPLE_RATE * _MAX_AUDIO_SECONDS
+    with _RUN_LOCK:
+        runtime = _get_cached_runtime(preset.repo)
+
+        special_ids = set(runtime.processor.tokenizer.all_special_ids)
+        with runtime.torch.inference_mode():
+            for chunk_start in range(0, len(audio), chunk_samples):
+                chunk = audio[chunk_start : chunk_start + chunk_samples]
+                inputs = runtime.processor(
+                    chunk,
+                    sampling_rate=Config.AUDIO_SAMPLE_RATE,
+                    return_tensors="pt",
+                    return_attention_mask=True,
+                )
+                generated = runtime.model.generate(
+                    input_features=inputs.input_features.to(device=runtime.device, dtype=runtime.dtype),
+                    attention_mask=inputs.attention_mask.to(device=runtime.device),
+                    language=normalized_language,
+                    task="transcribe",
+                    num_beams=5,
+                    do_sample=False,
+                    return_timestamps=False,
+                    condition_on_prev_tokens=False,
+                    max_length=runtime.model.config.max_target_positions,
+                )
+                token_ids = generated.cpu().tolist()
+                text = str(runtime.processor.batch_decode(token_ids, skip_special_tokens=True)[0]).strip()
+                if text:
+                    text_parts.append(text)
+                token_count = sum(token not in special_ids for token in token_ids[0])
+                result["total_tokens"] += token_count
+                result["segments"].append(
+                    {
+                        "text": text,
+                        "start": chunk_start / Config.AUDIO_SAMPLE_RATE,
+                        "end": (chunk_start + len(chunk)) / Config.AUDIO_SAMPLE_RATE,
+                        "tokens": token_count,
+                    }
+                )
+    result["text"] = " ".join(text_parts)
+    return result

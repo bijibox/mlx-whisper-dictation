@@ -777,6 +777,8 @@ class TranscriptionUseCases:
 
     def _asr_backend_name(self) -> str:
         """Возвращает короткое имя ASR backend-а по текущей модели."""
+        if self.model_name.strip().lower() == Config.WHISPER_RUSSIAN_MODEL_REPO.lower():
+            return "whisper-russian-transformers"
         normalized_model = self.model_name.rsplit("/", maxsplit=1)[-1].lower()
         if "gigaam-multilingual@large_ctc" in normalized_model:
             return "gigaam-multilingual-large-ctc"

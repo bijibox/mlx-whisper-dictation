@@ -68,7 +68,7 @@ main.py              # composition root
 
 1. Приложение запускается как приложение в строке меню.
 2. По глобальному хоткею начинается запись с микрофона.
-3. После остановки записи приложение добавляет короткий post-roll, приводит аудио к `float32 mono 16 kHz` и передает его напрямую из памяти в локальный ASR backend: `mlx_whisper` для Whisper-моделей или `mlx-audio` для Qwen3-ASR.
+3. После остановки записи приложение добавляет короткий post-roll, приводит аудио к `float32 mono 16 kHz` и передает его напрямую из памяти в локальный ASR backend: `mlx_whisper` для MLX Whisper, Transformers для Whisper Large V3 Russian и GigaAM Multilingual, `mlx-audio` для Qwen3-ASR или `transcribe.cpp` для GigaAM GGUF.
 4. Распознанный текст сохраняется в историю (подменю «📋 История текста»).
 5. Перед вставкой к распознанному тексту применяется настраиваемая постобработка: первая буква может переводиться в верхний регистр, конечная точка у единственного предложения может автоматически убираться, а следующая диктовка при необходимости может автоматически начинаться с `. `.
 6. Текст вставляется через цепочку включённых методов: CGEvent Unicode → AX API → Буфер обмена (Cmd+V).
@@ -462,10 +462,28 @@ mlx-community/whisper-large-v3-turbo
 
 - `mlx-community/whisper-large-v3-turbo` как основной баланс качества и скорости
 - `mlx-community/whisper-large-v3-mlx`, если качество важнее задержки
+- `antony66/whisper-large-v3-russian` — Whisper large-v3, дообученная на русской речи, через локальный Transformers runtime
 - `mlx-community/whisper-turbo`, если нужна минимальная задержка и допустима более слабая точность
 - `mlx-community/Qwen3-ASR-1.7B-8bit`, если нужен Qwen3-ASR через `mlx-audio` без промежуточного WAV
 - `handy-computer/gigaam-v3-e2e-rnnt-gguf`, если нужна русскоязычная GigaAM-v3 e2e RNN-T в FP16 через `transcribe.cpp` и Metal
 - `ai-sage/GigaAM-Multilingual@large_ctc`, если нужна официальная 600M CTC-модель для русского, английского, казахского, киргизского и узбекского языков
+
+### Whisper Large V3 Russian
+
+Модель [antony66/whisper-large-v3-russian](https://huggingface.co/antony66/whisper-large-v3-russian) доступна в пункте `🧠 Выбрать модель` как `whisper-large-v3-russian`. Для этого пресета приложение выбирает русский язык. Запуск из исходников:
+
+```bash
+uv sync --dev
+uv run python main.py -m antony66/whisper-large-v3-russian -l ru
+```
+
+При первом распознавании скачиваются процессор и веса Safetensors размером около 3,1 GB из зафиксированной revision `3c24e46392ff376009a176ad290fe83e368edf7a`. Они сохраняются в стандартном кэше Hugging Face; распознавание выполняется локально, аудио не отправляется в сеть. Используются уже включённые в проект PyTorch и Transformers: MPS/FP16 на Apple Silicon, CPU/FP32 при недоступности MPS. Для декодирования используется поиск с пятью лучами.
+
+Записи длиннее 30 секунд обрабатываются последовательными частями, включая последний неполный фрагмент. Модель остаётся в памяти между диктовками и выгружается перед следующим распознаванием другой ASR-моделью.
+
+Для обновления `.app` из этого checkout соберите alias-приложение командой `uv run python setup.py py2app -A`, затем вручную перетащите `dist/Dictator.app` в `Applications`. Alias-сборка использует исходники и `.venv` проекта: сохраните их по текущему пути.
+
+### GigaAM
 
 Для пресета GigaAM приложение скачивает с Hugging Face ровно файл `gigaam-v3-e2e-rnnt-F16.gguf` (около 431 MB) и хранит его в стандартном локальном кэше Hugging Face. Модель работает полностью локально, поддерживает только русский язык и возвращает текст с пунктуацией и нормализацией. Нативный runtime автоматически выбирает Metal на Apple Silicon и использует CPU как запасной backend.
 
@@ -475,7 +493,9 @@ GigaAM Multilingual `large_ctc` загружается из официально
 
 Revision `large_ssl` не показывается среди моделей диктовки: это self-supervised encoder без ASR-головы и текстового декодера. Он предназначен для эмбеддингов и fine-tuning, а не для готовой транскрибации.
 
-Пример запуска:
+### Переключение модели
+
+Пример запуска MLX Whisper:
 
 ```bash
 uv run python main.py -m mlx-community/whisper-large-v3-mlx -l ru
