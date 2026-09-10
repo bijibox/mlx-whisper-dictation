@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from threading import Event
 from typing import Any, cast
 
 import src.app as app_module
@@ -259,7 +260,7 @@ def install_system_diagnostics(controller):
     return events
 
 
-def make_controller(monkeypatch, *, system_integration_service=None, languages=("ru",)):
+def make_controller(monkeypatch, *, system_integration_service=None, languages=("ru",), asr_model_loader=None):
     """Создаёт DictationApp с замоканными внешними зависимостями."""
     recorder = FakeRecorder()
     transcriber = FakeTranscriber()
@@ -294,9 +295,53 @@ def make_controller(monkeypatch, *, system_integration_service=None, languages=(
         system_integration_service=system_integration_service,
         input_device_catalog=input_device_catalog,
         settings_store=cast("Any", settings_store),
+        asr_model_loader=asr_model_loader,
     )
     controller.display_sleep_release_delay_seconds = 0
     return controller, recorder, transcriber
+
+
+def test_model_selection_loads_immediately_without_blocking_recording(monkeypatch):
+    entered, release, ready = Event(), Event(), Event()
+    calls = []
+
+    def load(model):
+        calls.append(model)
+        entered.set()
+        assert release.wait(3)
+
+    controller, recorder, transcriber = make_controller(monkeypatch, asr_model_loader=load)
+    controller.subscribe(lambda snapshot: ready.set() if snapshot.model_load_status == "ready" else None)
+    assert calls == []
+    controller.change_model("неизвестная модель")
+    assert calls == []
+    controller.change_model(Config.NOESIS_WHISPER_MODEL_REPO)
+    try:
+        assert entered.wait(3)
+        assert controller.snapshot().model_load_status == "loading"
+        assert controller.state == Config.STATUS_IDLE
+        assert transcriber.model_name == Config.NOESIS_WHISPER_MODEL_REPO
+        controller.start_recording()
+        assert recorder.started
+        assert controller.started
+        assert controller.state == Config.STATUS_RECORDING
+    finally:
+        release.set()
+    assert ready.wait(3)
+    assert controller.state == Config.STATUS_RECORDING
+    controller.stop_recording()
+
+
+def test_selecting_current_model_also_loads_it(monkeypatch):
+    ready = Event()
+    calls: list[str] = []
+    controller, _recorder, _transcriber = make_controller(monkeypatch, asr_model_loader=calls.append)
+    controller.subscribe(lambda snapshot: ready.set() if snapshot.model_load_status == "ready" else None)
+
+    controller.change_model(controller.model_repo)
+
+    assert ready.wait(3)
+    assert calls == [controller.model_repo]
 
 
 def test_reader_tts_rate_default_migration_resets_previous_speed_once():

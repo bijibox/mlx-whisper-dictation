@@ -45,7 +45,7 @@ from src.domain.types import (  # noqa: F401
     RecordedAudio,
     TranscriberPreferences,
 )
-from src.infrastructure.asr_runtime import run_asr_transcription
+from src.infrastructure.asr_runtime import prepare_asr_model, run_asr_transcription
 from src.infrastructure.audio_preprocessing import preprocess_recorded_audio, resample_to_16k  # noqa: F401
 from src.infrastructure.audio_runtime import Recorder, list_input_devices
 from src.infrastructure.clipboard_reader import PasteboardReader
@@ -373,6 +373,7 @@ def main() -> None:
         rsvp_display=rsvp_display,
         tts_speaker=tts_speaker,
         settings_store=defaults,
+        asr_model_loader=prepare_asr_model,
     )
     app = StatusBarApp(cast("Any", app_controller))
     key_listener = hotkey_listener_factory.create_listener(app_controller)

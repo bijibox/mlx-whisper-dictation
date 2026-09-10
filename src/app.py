@@ -38,6 +38,7 @@ from .domain.types import AppPreferences, AppSnapshot, LaunchConfig, MicrophoneP
 from .use_cases.hotkey_management import HotkeyManagementUseCases
 from .use_cases.llm_pipeline import LlmPipelineUseCases
 from .use_cases.microphone_profiles import MicrophoneProfilesUseCases
+from .use_cases.model_loading import ModelLoadingUseCase
 from .use_cases.play_rsvp import PlayRSVPUseCase
 from .use_cases.play_tts import PlayTTSUseCase
 from .use_cases.preprocess_text import PreprocessTextUseCase
@@ -385,6 +386,7 @@ class DictationApp:
         rsvp_display: RSVPDisplayPort | None = None,
         tts_speaker: TTSPort | None = None,
         settings_store: SettingsStoreProtocol | None = None,
+        asr_model_loader: Callable[[str], None] | None = None,
     ) -> None:
         self.settings_store = settings_store or _InMemorySettingsStore()
         self.recorder = recorder
@@ -490,6 +492,7 @@ class DictationApp:
         self._llm_download_title = "✅ LLM-модель загружена" if llm_cached else "📥 Скачать LLM-модель…"
 
         self._subscribers: list[Callable[[AppSnapshot], None]] = []
+        self.model_loading = ModelLoadingUseCase(asr_model_loader, self._notify_subscribers) if asr_model_loader else None
         self.recording_use_cases = RecordingUseCases(
             runtime=self,
             recorder=self.recorder,
@@ -1126,6 +1129,7 @@ class DictationApp:
             llm_download_interactive=not self._llm_downloading and not self._is_llm_model_cached(),
             llm_model_name=self.llm_model_name,
             llm_model_options=list(self.llm_model_options),
+            model_load_status=self.model_loading.status_for(self.model_repo) if self.model_loading else "",
         )
 
     def _notify_subscribers(self) -> None:

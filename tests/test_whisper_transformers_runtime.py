@@ -70,6 +70,23 @@ def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" �
     return calls
 
 
+@pytest.mark.parametrize("model", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO])
+def test_preloading_reuses_runtime_for_first_transcription(monkeypatch, model):
+    """Выбор модели загружает веса без распознавания; первая диктовка использует те же веса."""
+    calls = install_runtime(monkeypatch)
+    runtime.prepare_transformers_whisper_model(model)
+    runtime.prepare_transformers_whisper_model(model)
+    assert len(calls.loads) == 2
+    assert calls.generation == []
+    assert calls.chunks == []
+
+    result = runtime.run_transformers_whisper_transcription(np.ones(16000), model, "ru")
+
+    assert result["text"] == "Привет"
+    assert len(calls.loads) == 2
+    assert len(calls.generation) == 1
+
+
 @pytest.mark.parametrize(("mps_available", "device", "dtype"), [(True, "mps", "float16"), (False, "cpu", "float32")])
 def test_local_loader_uses_pinned_safetensors_and_available_device(monkeypatch, mps_available, device, dtype):
     """На Apple Silicon выбирается MPS/FP16, без MPS доступен CPU/FP32."""

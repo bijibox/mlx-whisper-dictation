@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import AppKit
@@ -964,7 +965,21 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
 
     def _apply_snapshot(self, snapshot: AppSnapshot) -> None:
         """Применяет новый snapshot DictationApp к меню."""
-        self.model_item.title = f"🧠 Модель: {snapshot.model_name}"
+        previous = getattr(self, "_last_applied_snapshot", None)
+        self._last_applied_snapshot = snapshot
+        model_status = {
+            "loading": "⏳ загрузка…",
+            "ready": "✅ готова",
+            "error": "⚠️ ошибка загрузки — выберите повторно",
+        }.get(snapshot.model_load_status, "")
+        suffix = f" — {model_status}" if model_status else ""
+        self.model_item.title = f"🧠 Модель: {snapshot.model_name}{suffix}"
+        if (
+            previous is not None
+            and snapshot.model_load_status != previous.model_load_status
+            and replace(snapshot, model_load_status=previous.model_load_status) == previous
+        ):
+            return
         self.language_item.title = f"🌍 Язык: {self._format_language()}"
         self.input_device_menu.title = f"🎙️ Микрофон: {self._format_input_device()}"
         self.max_time_item.title = f"⏱ Длительность записи: {Config.format_max_time_status(snapshot.max_time)}"
@@ -1008,9 +1023,13 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         if not snapshot.started:
             self._refresh_title_and_status()
 
-    def _apply_snapshot_on_main_thread(self, snapshot: AppSnapshot) -> None:
-        """Переводит применение snapshot на главный поток, если callback пришёл из background thread."""
-        _call_on_main_thread(self._apply_snapshot, snapshot)
+    def _apply_latest_snapshot(self) -> None:
+        """Читает актуальное состояние, чтобы отложенный callback не вернул старую модель."""
+        self._apply_snapshot(self.app.snapshot())
+
+    def _apply_snapshot_on_main_thread(self, _snapshot: AppSnapshot) -> None:
+        """Переводит обновление меню на главный поток и применяет актуальный snapshot."""
+        _call_on_main_thread(self._apply_latest_snapshot)
 
     def set_state(self, state: str) -> None:
         """Делегирует изменение состояния в DictationApp."""

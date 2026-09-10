@@ -7,6 +7,7 @@
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from threading import Event, current_thread
 from typing import Any, cast
 
 import pytest
@@ -492,7 +493,10 @@ def patched_app_module(app_module, monkeypatch):
 def make_app(patched_app_module):
     """Фабрика для создания StatusBarApp с фейковым рекордером и транскрайбером."""
 
-    def _make(languages=None, max_time=30, secondary_key_combination=None, microphone_profiles=None, written_texts=None):
+    def _make(
+        languages=None, max_time=30, secondary_key_combination=None, microphone_profiles=None,
+        written_texts=None, asr_model_loader=None,
+    ):
         recorder = FakeRecorder()
         transcriber = FakeTranscriber()
         llm_processor = FakeLLMProcessor()
@@ -515,11 +519,83 @@ def make_app(patched_app_module):
             input_device_catalog=input_device_catalog,
             recording_overlay=overlay.RecordingOverlay(),
             settings_store=patched_app_module._test_settings_store,
+            asr_model_loader=asr_model_loader,
         )
         app = patched_app_module.StatusBarApp(controller)
         return app, recorder, transcriber
 
     return _make
+
+
+def test_menu_selection_loads_model_and_applies_ready_status_on_ui_thread(make_app, monkeypatch):
+    entered, release, ready = Event(), Event(), Event()
+    calls, scheduled, refreshes = [], [], []
+    main_thread = current_thread()
+
+    def dispatch(callback, *args):
+        if current_thread() is main_thread:
+            callback(*args)
+        else:
+            scheduled.append((callback, args))
+
+    def load(model):
+        calls.append(model)
+        entered.set()
+        assert release.wait(3)
+
+    monkeypatch.setattr(ui_module, "_call_on_main_thread", dispatch)
+    app, *_ = make_app(asr_model_loader=load)
+    app.app.subscribe(lambda snapshot: ready.set() if snapshot.model_load_status == "ready" else None)
+    app.change_model(app._menu_item("Модель: whisper-large-v3-russian"))
+    try:
+        assert entered.wait(3)
+        assert "⏳ загрузка…" in app.model_item.title
+        assert calls == [Config.WHISPER_RUSSIAN_MODEL_REPO]
+        monkeypatch.setattr(app, "_refresh_history_menu", lambda: refreshes.append("history"))
+        monkeypatch.setattr(app, "_refresh_input_device_menu", lambda: refreshes.append("devices"))
+    finally:
+        release.set()
+    assert ready.wait(3)
+    assert "⏳ загрузка…" in app.model_item.title
+    assert len(scheduled) == 1
+    callback, args = scheduled.pop()
+    callback(*args)
+    assert "✅ готова" in app.model_item.title
+    assert refreshes == []
+
+
+def test_loading_error_is_visible_without_rebuilding_menus(monkeypatch):
+    snapshot = make_snapshot()
+    controller = FakeDictationController(snapshot)
+    app = ui_module.StatusBarApp(cast("Any", controller))
+    refreshes = []
+    monkeypatch.setattr(app, "_refresh_history_menu", lambda: refreshes.append("history"))
+
+    controller.emit(replace(snapshot, model_load_status="error"))
+
+    assert "⚠️ ошибка загрузки — выберите повторно" in app.model_item.title
+    assert refreshes == []
+
+
+def test_delayed_loading_result_cannot_overwrite_newer_menu_selection(monkeypatch):
+    scheduled = []
+    monkeypatch.setattr(ui_module, "_call_on_main_thread", lambda callback, *args: scheduled.append((callback, args)))
+    initial = make_snapshot()
+    controller = FakeDictationController(initial)
+    app = ui_module.StatusBarApp(cast("Any", controller))
+    callback, args = scheduled.pop()
+    callback(*args)
+
+    controller.emit(replace(initial, model_load_status="ready"))
+    old_callback, old_args = scheduled.pop()
+    controller.emit(replace(initial, model_repo=Config.WHISPER_RUSSIAN_MODEL_REPO, model_name="russian", model_load_status="loading"))
+    new_callback, new_args = scheduled.pop()
+    new_callback(*new_args)
+    old_callback(*old_args)
+
+    assert "russian" in app.model_item.title
+    assert "⏳ загрузка…" in app.model_item.title
+    assert "✅ готова" not in app.model_item.title
 
 
 class TestStatusBarInit:

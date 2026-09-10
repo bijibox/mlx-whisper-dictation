@@ -26,11 +26,13 @@ import mlx_whisper
 
 from ..domain.constants import Config
 from .gigaam_multilingual_runtime import (
+    get_cached_gigaam_multilingual_model,
     is_gigaam_multilingual_large_ctc_model,
     run_gigaam_multilingual_transcription,
 )
 from .whisper_transformers_runtime import (
     is_transformers_whisper_model,
+    prepare_transformers_whisper_model,
     release_transformers_whisper_runtime,
     run_transformers_whisper_transcription,
 )
@@ -109,6 +111,7 @@ _GIGAAM_MODEL_CACHE: dict[str, object] = {}
 _GIGAAM_MODEL_CACHE_LOCK = threading.Lock()
 _GIGAAM_RUN_LOCK = threading.Lock()
 _GIGAAM_MAX_AUDIO_MS = 25_000
+_ASR_OPERATION_LOCK = threading.Lock()
 
 
 def _coerce_int(value: object) -> int:
@@ -395,13 +398,34 @@ def run_gigaam_transcription(audio_data: Any, model_name: str, language: str | N
 
 def run_asr_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
     """Выбирает подходящий локальный ASR backend по имени модели."""
-    if is_transformers_whisper_model(model_name):
-        return run_transformers_whisper_transcription(audio_data, model_name, language)
-    release_transformers_whisper_runtime()
-    if is_gigaam_multilingual_large_ctc_model(model_name):
-        return run_gigaam_multilingual_transcription(audio_data, model_name, language)
-    if is_gigaam_asr_model(model_name):
-        return run_gigaam_transcription(audio_data, model_name, language)
-    if is_qwen_asr_model(model_name):
-        return run_qwen_transcription(audio_data, model_name, language)
-    return run_whisper_transcription(audio_data, model_name, language)
+    with _ASR_OPERATION_LOCK:
+        if is_transformers_whisper_model(model_name):
+            return run_transformers_whisper_transcription(audio_data, model_name, language)
+        release_transformers_whisper_runtime()
+        if is_gigaam_multilingual_large_ctc_model(model_name):
+            return run_gigaam_multilingual_transcription(audio_data, model_name, language)
+        if is_gigaam_asr_model(model_name):
+            return run_gigaam_transcription(audio_data, model_name, language)
+        if is_qwen_asr_model(model_name):
+            return run_qwen_transcription(audio_data, model_name, language)
+        return run_whisper_transcription(audio_data, model_name, language)
+
+
+def prepare_asr_model(model_name: str) -> None:
+    """Загружает ASR-модель в рабочий кэш, не запуская распознавание аудио."""
+    with _ASR_OPERATION_LOCK:
+        if is_transformers_whisper_model(model_name):
+            prepare_transformers_whisper_model(model_name)
+            return
+        release_transformers_whisper_runtime()
+        if is_gigaam_multilingual_large_ctc_model(model_name):
+            get_cached_gigaam_multilingual_model(model_name)
+        elif is_gigaam_asr_model(model_name):
+            _get_cached_gigaam_model(model_name)
+        elif is_qwen_asr_model(model_name):
+            _get_cached_qwen_model(model_name)
+        else:
+            if mx is None:
+                raise RuntimeError("Для загрузки Whisper нужна зависимость MLX. Выполните `uv sync --dev`.")
+            whisper_runtime = import_module("mlx_whisper.transcribe")
+            whisper_runtime.ModelHolder.get_model(model_name, mx.float16)

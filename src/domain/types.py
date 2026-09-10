@@ -827,3 +827,4 @@ class AppSnapshot:
     llm_download_interactive: bool
     llm_model_name: str
     llm_model_options: list[str]
+    model_load_status: str = ""

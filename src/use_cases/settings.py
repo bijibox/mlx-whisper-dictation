@@ -69,18 +69,21 @@ class SettingsUseCases:
         self.publish_snapshot()
 
     def change_model(self, model_repo: str) -> None:
-        """Переключает модель распознавания."""
-        if model_repo not in self.runtime.model_options or model_repo == self.runtime.model_repo:
+        """Переключает модель распознавания и запускает её фоновую загрузку."""
+        if model_repo not in self.runtime.model_options:
             return
 
-        self.runtime.model_repo = model_repo
-        self.transcriber.model_name = model_repo
-        self.settings_store.save_str(Config.DEFAULTS_KEY_MODEL, model_repo)
-        if self.runtime.current_language is not None:
-            self.settings_store.save_str(Config.DEFAULTS_KEY_LANGUAGE, self.runtime.current_language)
-        LOGGER.info("🧠 Выбрана модель: %s", model_repo)
-        self.runtime.system_integration_service.notify("MLX Whisper Dictation", f"Модель переключена: {self.runtime.model_name}")
-        self.publish_snapshot()
+        if model_repo != self.runtime.model_repo:
+            self.runtime.model_repo = model_repo
+            self.transcriber.model_name = model_repo
+            self.settings_store.save_str(Config.DEFAULTS_KEY_MODEL, model_repo)
+            if self.runtime.current_language is not None:
+                self.settings_store.save_str(Config.DEFAULTS_KEY_LANGUAGE, self.runtime.current_language)
+            LOGGER.info("🧠 Выбрана модель: %s", model_repo)
+            self.runtime.system_integration_service.notify("MLX Whisper Dictation", f"Модель переключена: {self.runtime.model_name}")
+            self.publish_snapshot()
+        if self.runtime.model_loading is not None:
+            self.runtime.model_loading.request(model_repo)
 
     def change_max_time(self, max_time: float | None) -> None:
         """Переключает лимит записи."""

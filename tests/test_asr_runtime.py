@@ -1,5 +1,6 @@
 """Юнит-тесты общего ASR runtime для Whisper, Qwen3-ASR и GigaAM."""
 
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,6 +13,93 @@ def make_audio(seconds=1.0, amplitude=0.01):
     """Создает искусственный аудиосигнал заданной длины и амплитуды."""
     samples = int(16000 * seconds)
     return np.full(samples, amplitude, dtype=np.float32)
+
+
+@pytest.mark.parametrize(
+    ("model", "loader_name"),
+    [
+        (Config.WHISPER_RUSSIAN_MODEL_REPO, "prepare_transformers_whisper_model"),
+        (Config.NOESIS_WHISPER_MODEL_REPO, "prepare_transformers_whisper_model"),
+        (Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL, "get_cached_gigaam_multilingual_model"),
+        (Config.GIGAAM_MODEL_REPO, "_get_cached_gigaam_model"),
+        ("mlx-community/Qwen3-ASR-1.7B-8bit", "_get_cached_qwen_model"),
+    ],
+)
+def test_prepare_uses_backend_cache_without_transcribing(monkeypatch, model, loader_name):
+    calls: list[str] = []
+    monkeypatch.setattr(asr_runtime_module, loader_name, calls.append)
+    monkeypatch.setattr(asr_runtime_module, "release_transformers_whisper_runtime", lambda: calls.append("release"))
+
+    asr_runtime_module.prepare_asr_model(model)
+
+    expected = [model] if loader_name == "prepare_transformers_whisper_model" else ["release", model]
+    assert calls == expected
+
+
+def test_prepare_mlx_whisper_uses_transcription_model_holder(monkeypatch):
+    calls = []
+    holder = SimpleNamespace(get_model=lambda name, dtype: calls.append((name, dtype)))
+
+    def import_runtime(name):
+        assert name == "mlx_whisper.transcribe"
+        return SimpleNamespace(ModelHolder=holder)
+
+    monkeypatch.setattr(asr_runtime_module, "import_module", import_runtime)
+    monkeypatch.setattr(asr_runtime_module, "mx", SimpleNamespace(float16="float16"))
+    monkeypatch.setattr(asr_runtime_module, "release_transformers_whisper_runtime", lambda: None)
+
+    asr_runtime_module.prepare_asr_model(Config.DEFAULT_MODEL_NAME)
+
+    assert calls == [(Config.DEFAULT_MODEL_NAME, "float16")]
+
+
+def test_prepare_reports_missing_mlx(monkeypatch):
+    monkeypatch.setattr(asr_runtime_module, "mx", None)
+    with pytest.raises(RuntimeError, match="Для загрузки Whisper"):
+        asr_runtime_module.prepare_asr_model(Config.DEFAULT_MODEL_NAME)
+
+
+def test_background_load_cannot_replace_weights_during_transcription(monkeypatch):
+    entered, release, waiting, transcribed = (Event() for _ in range(4))
+    lock = Lock()
+
+    class ObservedLock:
+        def __enter__(self):
+            if lock.locked():
+                waiting.set()
+            lock.acquire()
+
+        def __exit__(self, *_args):
+            lock.release()
+
+    def load(_model):
+        entered.set()
+        assert release.wait(3)
+
+    def transcribe(*_args):
+        transcribed.set()
+        return {"text": "Готово"}
+
+    monkeypatch.setattr(asr_runtime_module, "_ASR_OPERATION_LOCK", ObservedLock())
+    monkeypatch.setattr(asr_runtime_module, "prepare_transformers_whisper_model", load)
+    monkeypatch.setattr(asr_runtime_module, "run_transformers_whisper_transcription", transcribe)
+    model = Config.NOESIS_WHISPER_MODEL_REPO
+    loading_worker = Thread(target=asr_runtime_module.prepare_asr_model, args=(model,))
+    dictation_worker = Thread(target=asr_runtime_module.run_asr_transcription, args=(make_audio(), model, "ru"))
+    loading_worker.start()
+    try:
+        assert entered.wait(3)
+        dictation_worker.start()
+        assert waiting.wait(3)
+        assert not transcribed.is_set()
+    finally:
+        release.set()
+        loading_worker.join(3)
+        if dictation_worker.ident is not None:
+            dictation_worker.join(3)
+    assert not loading_worker.is_alive()
+    assert not dictation_worker.is_alive()
+    assert transcribed.is_set()
 
 
 @pytest.mark.parametrize("model", [" ANTONY66/whisper-large-v3-russian ", Config.NOESIS_WHISPER_MODEL_REPO])
@@ -32,7 +120,6 @@ def test_whisper_dispatch_uses_transformers_and_releases_before_mlx(monkeypatch,
     assert calls == [(audio, model, "ru")]
     asr_runtime_module.run_asr_transcription(audio, Config.DEFAULT_MODEL_NAME, "ru")
     assert calls[1:] == ["release", "mlx"]
-
 
 
 def test_run_asr_transcription_dispatches_to_qwen_backend(monkeypatch):

@@ -121,6 +121,13 @@ def _get_cached_runtime(model_repo: str) -> WhisperTransformersRuntime:
     return runtime
 
 
+def prepare_transformers_whisper_model(model_name: str) -> None:
+    """Загружает веса и процессор в тот же кэш, который использует диктовка."""
+    preset = _MODEL_PRESETS[model_name.strip().lower()]
+    with _RUN_LOCK:
+        _get_cached_runtime(preset.repo)
+
+
 def run_transformers_whisper_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
     """Распознаёт речь из памяти, сохраняя язык и все 30-секундные части записи."""
     preset = _MODEL_PRESETS[model_name.strip().lower()]
