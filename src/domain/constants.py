@@ -12,6 +12,8 @@ class Config:
     DEFAULT_MODEL_NAME = "mlx-community/whisper-large-v3-turbo"
     WHISPER_RUSSIAN_MODEL_REPO = "antony66/whisper-large-v3-russian"
     WHISPER_RUSSIAN_REVISION = "3c24e46392ff376009a176ad290fe83e368edf7a"
+    NOESIS_WHISPER_MODEL_REPO = "AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
+    NOESIS_WHISPER_REVISION = "ece5148910646122a9e340c4ca0bfbb3d88fa376"
     GIGAAM_MODEL_REPO = "handy-computer/gigaam-v3-e2e-rnnt-gguf"
     GIGAAM_MODEL_FILENAME = "gigaam-v3-e2e-rnnt-F16.gguf"
     GIGAAM_MULTILINGUAL_REPO = "ai-sage/GigaAM-Multilingual"
@@ -22,6 +24,7 @@ class Config:
         "mlx-community/whisper-large-v3-turbo",
         "mlx-community/whisper-large-v3-mlx",
         WHISPER_RUSSIAN_MODEL_REPO,
+        NOESIS_WHISPER_MODEL_REPO,
         "mlx-community/whisper-turbo",
         "mlx-community/Qwen3-ASR-1.7B-8bit",
         GIGAAM_MODEL_REPO,

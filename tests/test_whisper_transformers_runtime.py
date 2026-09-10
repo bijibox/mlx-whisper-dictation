@@ -104,7 +104,7 @@ def test_local_loader_uses_pinned_safetensors_and_available_device(monkeypatch, 
     assert calls.generation[0]["max_length"] == 448
 
 
-@pytest.mark.parametrize("model_repo", [Config.WHISPER_RUSSIAN_MODEL_REPO])
+@pytest.mark.parametrize("model_repo", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO])
 @pytest.mark.parametrize("sample_count", [16000, 480000, 480123, 960000])
 def test_all_audio_reaches_model_including_tail(monkeypatch, sample_count, model_repo):
     """Записи на границе 30 секунд и длиннее сохраняют все входные сэмплы."""
@@ -180,3 +180,79 @@ def test_missing_dependencies_can_be_retried(monkeypatch):
 
     install_runtime(monkeypatch)
     assert runtime.run_transformers_whisper_transcription(np.ones(100), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")["text"] == "Привет"
+
+
+@pytest.mark.parametrize(
+    ("mps_available", "macos14", "device", "dtype"),
+    [(True, True, "mps", "bfloat16"), (True, False, "mps", "float16"), (False, True, "cpu", "float32")],
+)
+def test_noesis_loader_uses_bf16_with_compatible_fallbacks(monkeypatch, mps_available, macos14, device, dtype):
+    """NOESIS сохраняет BF16 на MPS/macOS 14+, с FP16 на старой macOS и FP32 на CPU."""
+    calls = install_runtime(monkeypatch, mps_available=mps_available, macos14=macos14)
+    result = runtime.run_transformers_whisper_transcription(np.ones(16000), Config.NOESIS_WHISPER_MODEL_REPO, "en")
+    assert result["language"] == "en"
+    assert calls.loads == [
+        ("processor", Config.NOESIS_WHISPER_MODEL_REPO, {"revision": "ece5148910646122a9e340c4ca0bfbb3d88fa376"}),
+        (
+            "model",
+            Config.NOESIS_WHISPER_MODEL_REPO,
+            {"revision": Config.NOESIS_WHISPER_REVISION, "dtype": dtype, "use_safetensors": True, "attn_implementation": "sdpa"},
+        ),
+    ]
+    assert (device, dtype) in calls.transfers
+    assert calls.generation[0]["task"] == "transcribe"
+    assert calls.generation[0]["num_beams"] == 5
+    assert calls.generation[0]["do_sample"] is False
+    assert calls.generation[0]["return_timestamps"] is False
+    assert calls.generation[0]["max_length"] == 448
+
+
+@pytest.mark.parametrize(("language", "expected"), [(None, None), ("", None), ("ru", "ru"), ("EN_us", "en"), ("ja", "ja")])
+def test_noesis_preserves_selected_language_or_auto_detection(monkeypatch, language, expected):
+    """Многоязычная NOESIS получает выбранный язык, а автоматический режим не фиксирует русский."""
+    calls = install_runtime(monkeypatch)
+    result = runtime.run_transformers_whisper_transcription(np.ones(100), Config.NOESIS_WHISPER_MODEL_REPO, language)
+    assert calls.generation[0]["language"] == expected
+    assert result["language"] == expected
+
+
+def test_noesis_empty_audio_keeps_auto_language_without_loading(monkeypatch):
+    """Пустая запись NOESIS не вызывает загрузку или фиктивное определение языка."""
+    monkeypatch.setattr(runtime, "import_module", lambda _name: pytest.fail("Пустое аудио не требует runtime"))
+    result = runtime.run_transformers_whisper_transcription([], Config.NOESIS_WHISPER_MODEL_REPO, None)
+    assert result == {"text": "", "language": None, "segments": [], "total_tokens": 0}
+
+
+def test_switching_between_whisper_presets_releases_previous_weights(monkeypatch):
+    """NOESIS и русская модель используют собственные веса, без двух тяжёлых моделей в кэше."""
+    calls = install_runtime(monkeypatch)
+    audio = np.ones(100)
+    runtime.run_transformers_whisper_transcription(audio, Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+    runtime.run_transformers_whisper_transcription(audio, Config.NOESIS_WHISPER_MODEL_REPO.upper(), "en")
+    assert list(runtime._MODEL_CACHE) == [Config.NOESIS_WHISPER_MODEL_REPO]
+    assert calls.cleanup == ["mps"]
+    runtime.run_transformers_whisper_transcription(audio, Config.NOESIS_WHISPER_MODEL_REPO, "en")
+    assert len(calls.loads) == 4
+    runtime.run_transformers_whisper_transcription(audio, Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+    assert list(runtime._MODEL_CACHE) == [Config.WHISPER_RUSSIAN_MODEL_REPO]
+    assert len(calls.loads) == 6
+    assert calls.cleanup == ["mps", "mps"]
+
+
+def test_failed_switch_does_not_keep_previous_checkpoint(monkeypatch):
+    """После ошибки новой загрузки повторная попытка загружает именно выбранную модель."""
+    install_runtime(monkeypatch)
+    audio = np.ones(100)
+    runtime.run_transformers_whisper_transcription(audio, Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+
+    def failed_load(_model_name):
+        raise OSError("Загрузка прервана")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime, "load_transformers_whisper_runtime", failed_load)
+        with pytest.raises(OSError, match="Загрузка прервана"):
+            runtime.run_transformers_whisper_transcription(audio, Config.NOESIS_WHISPER_MODEL_REPO, "en")
+    assert not runtime._MODEL_CACHE
+    result = runtime.run_transformers_whisper_transcription(audio, Config.NOESIS_WHISPER_MODEL_REPO, "en")
+    assert result["language"] == "en"
+    assert list(runtime._MODEL_CACHE) == [Config.NOESIS_WHISPER_MODEL_REPO]

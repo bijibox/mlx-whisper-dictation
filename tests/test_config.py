@@ -130,6 +130,15 @@ def test_whisper_russian_preset_has_exact_name_and_russian_language():
     assert Config.asr_model_supported_languages(Config.WHISPER_RUSSIAN_MODEL_REPO) == ("ru",)
 
 
+def test_noesis_whisper_preset_keeps_full_name_and_configured_languages():
+    """NOESIS доступна в меню и не ограничивает многоязычное распознавание русским."""
+    model = "AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
+    assert model == Config.NOESIS_WHISPER_MODEL_REPO
+    assert model in Config.MODEL_PRESETS
+    assert Config.asr_model_display_name(model) == "NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
+    assert Config.asr_model_supported_languages(model) is None
+
+
 def test_gigaam_multilingual_preset_uses_large_ctc_and_five_languages():
     """В список диктовки входит large_ctc, но не encoder-only large_ssl."""
     assert Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL in Config.MODEL_PRESETS

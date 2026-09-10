@@ -259,7 +259,7 @@ def install_system_diagnostics(controller):
     return events
 
 
-def make_controller(monkeypatch, *, system_integration_service=None):
+def make_controller(monkeypatch, *, system_integration_service=None, languages=("ru",)):
     """Создаёт DictationApp с замоканными внешними зависимостями."""
     recorder = FakeRecorder()
     transcriber = FakeTranscriber()
@@ -277,7 +277,7 @@ def make_controller(monkeypatch, *, system_integration_service=None):
     system_integration_service = system_integration_service or make_system_integration_service()
     launch_config = LaunchConfig.from_sources(
         model="mlx-community/whisper-large-v3-turbo",
-        language=["ru"],
+        language=languages,
         max_time=30,
         llm_model=Config.DEFAULT_LLM_MODEL_NAME,
         key_combination="cmd_l+alt",
@@ -617,6 +617,33 @@ def test_selecting_russian_whisper_updates_model_language_and_snapshot(monkeypat
     controller.change_language("en")
     assert controller.current_language == "en"
 
+
+def test_noesis_selection_restores_configured_languages_after_russian_whisper(monkeypatch):
+    """После русской модели NOESIS возвращает выбор языков из настроек запуска."""
+    controller, _recorder, transcriber = make_controller(monkeypatch, languages=("ru", "en", "ja"))
+    controller.change_model(Config.WHISPER_RUSSIAN_MODEL_REPO)
+    assert controller.languages == ["ru"]
+
+    controller.change_model(Config.NOESIS_WHISPER_MODEL_REPO)
+    controller.change_language("ja")
+    assert controller.languages == ["ru", "en", "ja"]
+    assert controller.current_language == "ja"
+    assert transcriber.model_name == Config.NOESIS_WHISPER_MODEL_REPO
+    assert controller.snapshot().model_name == "NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
+
+
+def test_noesis_selection_restores_auto_language_after_russian_whisper(monkeypatch):
+    """Переключение с русской модели на NOESIS восстанавливает исходное автоопределение."""
+    controller, _recorder, _transcriber = make_controller(monkeypatch, languages=None)
+    assert controller.current_language is None
+    controller.change_model(Config.WHISPER_RUSSIAN_MODEL_REPO)
+    assert controller.current_language == "ru"
+
+    controller.change_model(Config.NOESIS_WHISPER_MODEL_REPO)
+
+    assert controller.languages is None
+    assert controller.current_language is None
+    assert controller.snapshot().current_language is None
 
 
 def test_subscribe_receives_state_transitions(monkeypatch):

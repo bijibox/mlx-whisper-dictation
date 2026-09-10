@@ -102,6 +102,13 @@ def test_russian_whisper_diagnostics_identifies_transformers_backend(app_module)
     assert transcriber._asr_backend_name() == "whisper-russian-transformers"
 
 
+def test_noesis_diagnostics_identifies_transformers_backend(app_module):
+    """Диагностика NOESIS указывает правильный runtime."""
+    transcriber = make_transcriber(app_module)
+    transcriber.model_name = Config.NOESIS_WHISPER_MODEL_REPO
+    assert transcriber._asr_backend_name() == "noesis-whisper-transformers"
+
+
 def make_recorded_audio(app_module, seconds=1.0, sample_rate=48000, amplitude=0.02):
     """Создаёт RecordedAudio с native sample rate для тестов ASR-контракта."""
     samples = int(sample_rate * seconds)

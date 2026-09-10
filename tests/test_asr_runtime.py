@@ -14,7 +14,7 @@ def make_audio(seconds=1.0, amplitude=0.01):
     return np.full(samples, amplitude, dtype=np.float32)
 
 
-@pytest.mark.parametrize("model", [" ANTONY66/whisper-large-v3-russian "])
+@pytest.mark.parametrize("model", [" ANTONY66/whisper-large-v3-russian ", Config.NOESIS_WHISPER_MODEL_REPO])
 def test_whisper_dispatch_uses_transformers_and_releases_before_mlx(monkeypatch, model):
     """Исходные Safetensors идут в Transformers, а следующая MLX-модель освобождает их память."""
     calls: list[object] = []

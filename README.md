@@ -68,7 +68,7 @@ main.py              # composition root
 
 1. Приложение запускается как приложение в строке меню.
 2. По глобальному хоткею начинается запись с микрофона.
-3. После остановки записи приложение добавляет короткий post-roll, приводит аудио к `float32 mono 16 kHz` и передает его напрямую из памяти в локальный ASR backend: `mlx_whisper` для MLX Whisper, Transformers для Whisper Large V3 Russian и GigaAM Multilingual, `mlx-audio` для Qwen3-ASR или `transcribe.cpp` для GigaAM GGUF.
+3. После остановки записи приложение добавляет короткий post-roll, приводит аудио к `float32 mono 16 kHz` и передает его напрямую из памяти в локальный ASR backend: `mlx_whisper` для MLX Whisper, Transformers для Whisper Large V3 Russian, NOESIS Whisper3 и GigaAM Multilingual, `mlx-audio` для Qwen3-ASR или `transcribe.cpp` для GigaAM GGUF.
 4. Распознанный текст сохраняется в историю (подменю «📋 История текста»).
 5. Перед вставкой к распознанному тексту применяется настраиваемая постобработка: первая буква может переводиться в верхний регистр, конечная точка у единственного предложения может автоматически убираться, а следующая диктовка при необходимости может автоматически начинаться с `. `.
 6. Текст вставляется через цепочку включённых методов: CGEvent Unicode → AX API → Буфер обмена (Cmd+V).
@@ -463,6 +463,7 @@ mlx-community/whisper-large-v3-turbo
 - `mlx-community/whisper-large-v3-turbo` как основной баланс качества и скорости
 - `mlx-community/whisper-large-v3-mlx`, если качество важнее задержки
 - `antony66/whisper-large-v3-russian` — Whisper large-v3, дообученная на русской речи, через локальный Transformers runtime
+- `AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16` — многоязычная Whisper-модель с объединённым энкодером large-v3 и Turbo, через Transformers
 - `mlx-community/whisper-turbo`, если нужна минимальная задержка и допустима более слабая точность
 - `mlx-community/Qwen3-ASR-1.7B-8bit`, если нужен Qwen3-ASR через `mlx-audio` без промежуточного WAV
 - `handy-computer/gigaam-v3-e2e-rnnt-gguf`, если нужна русскоязычная GigaAM-v3 e2e RNN-T в FP16 через `transcribe.cpp` и Metal
@@ -482,6 +483,30 @@ uv run python main.py -m antony66/whisper-large-v3-russian -l ru
 Записи длиннее 30 секунд обрабатываются последовательными частями, включая последний неполный фрагмент. Модель остаётся в памяти между диктовками и выгружается перед следующим распознаванием другой ASR-моделью.
 
 Для обновления `.app` из этого checkout соберите alias-приложение командой `uv run python setup.py py2app -A`, затем вручную перетащите `dist/Dictator.app` в `Applications`. Alias-сборка использует исходники и `.venv` проекта: сохраните их по текущему пути.
+
+### NOESIS Whisper3 Darwin BF16
+
+[AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16](https://huggingface.co/AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16) доступна в меню `🧠 Выбрать модель` под полным именем `NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16`. В этой модели объединены энкодеры Whisper large-v3 и Turbo; декодер сохраняет все 32 слоя large-v3.
+
+Приложение загружает исходные BF16 Safetensors размером около 3,1 GB из revision `ece5148910646122a9e340c4ca0bfbb3d88fa376` в стандартный кэш Hugging Face. Новые зависимости не нужны. На Apple Silicon с macOS 14+ используется MPS/BF16; на более старой macOS — MPS/FP16, при недоступности MPS — CPU/FP32. Аудио обрабатывается локально.
+
+Параметры из карточки и файлов конфигурации:
+
+- вход — mono 16 кГц, фрагменты по 30 секунд, 128 mel-каналов;
+- `task="transcribe"`, `max_length=448`, `return_timestamps=False`;
+- язык задаётся пользователем; русский в примере автора не ограничивает многоязычную модель;
+- списки подавляемых служебных токенов загружаются из `generation_config.json` модели.
+
+Число лучей в карточке и `generation_config.json` не задано. В приложении используется Beam Search с `num_beams=5` и `do_sample=False`, как для Whisper Large V3 Russian. Части записи распознаются независимо (`condition_on_prev_tokens=False`), последний неполный фрагмент сохраняется.
+
+Для выбора русского и английского в меню:
+
+```bash
+uv sync --dev
+uv run python main.py -m AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16 -l ru,en
+```
+
+Для автоопределения языка используйте `-l ""`. При переключении между NOESIS и Whisper Large V3 Russian предыдущая модель выгружается перед следующим распознаванием. Для обновления `.app` соберите `uv run python setup.py py2app -A` и вручную замените `Applications/Dictator.app` файлом `dist/Dictator.app`.
 
 ### GigaAM
 

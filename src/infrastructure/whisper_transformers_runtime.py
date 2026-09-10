@@ -36,6 +36,7 @@ class _ModelPreset:
     repo: str
     revision: str
     force_russian: bool = False
+    prefer_bfloat16: bool = False
 
 
 _MODEL_PRESETS = {
@@ -43,6 +44,11 @@ _MODEL_PRESETS = {
         Config.WHISPER_RUSSIAN_MODEL_REPO,
         Config.WHISPER_RUSSIAN_REVISION,
         force_russian=True,
+    ),
+    Config.NOESIS_WHISPER_MODEL_REPO.lower(): _ModelPreset(
+        Config.NOESIS_WHISPER_MODEL_REPO,
+        Config.NOESIS_WHISPER_REVISION,
+        prefer_bfloat16=True,
     ),
 }
 _MODEL_CACHE: dict[str, WhisperTransformersRuntime] = {}
@@ -66,6 +72,8 @@ def load_transformers_whisper_runtime(model_name: str) -> WhisperTransformersRun
 
     device = "mps" if torch.backends.mps.is_available() else "cpu"
     dtype = torch.float16 if device == "mps" else torch.float32
+    if device == "mps" and preset.prefer_bfloat16 and torch.backends.mps.is_macos_or_newer(14, 0):
+        dtype = torch.bfloat16
     LOGGER.info("🧠 Загрузка %s: устройство=%s, точность=%s", preset.repo, device, dtype)
     processor = transformers.AutoProcessor.from_pretrained(
         preset.repo,

@@ -864,7 +864,9 @@ class DictationApp:
         languages = supported_languages if supported_languages is not None else self._configured_languages
         self.launch_config = self.launch_config.with_model(value).with_languages(languages)
         self.model_name = Config.asr_model_display_name(self.launch_config.model)
-        if self.languages is not None and self.current_language not in self.languages:
+        if self.languages is None:
+            self.current_language = None
+        elif self.current_language not in self.languages:
             self.current_language = self.languages[0]
         if self.launch_config.model not in self.model_options:
             self.model_options.insert(0, self.launch_config.model)
