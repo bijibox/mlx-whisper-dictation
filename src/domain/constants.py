@@ -10,6 +10,8 @@ class Config:
     """Константы и пресеты приложения Dictator."""
 
     DEFAULT_MODEL_NAME = "mlx-community/whisper-large-v3-turbo"
+    OPENAI_WHISPER_MODEL_REPO = "openai/whisper-large-v3"
+    OPENAI_WHISPER_REVISION = "06f233fe06e710322aca913c1bc4249a0d71fce1"
     WHISPER_RUSSIAN_MODEL_REPO = "antony66/whisper-large-v3-russian"
     WHISPER_RUSSIAN_REVISION = "3c24e46392ff376009a176ad290fe83e368edf7a"
     NOESIS_WHISPER_MODEL_REPO = "AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
@@ -23,6 +25,7 @@ class Config:
     MODEL_PRESETS: ClassVar[list[str]] = [
         "mlx-community/whisper-large-v3-turbo",
         "mlx-community/whisper-large-v3-mlx",
+        OPENAI_WHISPER_MODEL_REPO,
         WHISPER_RUSSIAN_MODEL_REPO,
         NOESIS_WHISPER_MODEL_REPO,
         "mlx-community/whisper-turbo",

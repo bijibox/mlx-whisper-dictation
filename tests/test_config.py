@@ -362,3 +362,11 @@ def test_transcriber_preferences_reads_typed_flags_and_token_count():
     assert preferences.llm_clipboard_enabled is False
     assert preferences.private_mode_enabled is True
     assert preferences.total_tokens == 123
+
+
+def test_openai_whisper_preset_keeps_original_repo_and_all_languages():
+    """Оригинальный Whisper доступен в меню без ограничения русским языком."""
+    assert Config.OPENAI_WHISPER_MODEL_REPO == "openai/whisper-large-v3"
+    assert Config.OPENAI_WHISPER_MODEL_REPO in Config.MODEL_PRESETS
+    assert Config.asr_model_display_name(Config.OPENAI_WHISPER_MODEL_REPO) == "openai/whisper-large-v3"
+    assert Config.asr_model_supported_languages(Config.OPENAI_WHISPER_MODEL_REPO) is None

@@ -527,7 +527,8 @@ def make_app(patched_app_module):
     return _make
 
 
-def test_menu_selection_loads_model_and_applies_ready_status_on_ui_thread(make_app, monkeypatch):
+@pytest.mark.parametrize("model", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.OPENAI_WHISPER_MODEL_REPO])
+def test_menu_selection_loads_model_and_applies_ready_status_on_ui_thread(make_app, monkeypatch, model):
     entered, release, ready = Event(), Event(), Event()
     calls, scheduled, refreshes = [], [], []
     main_thread = current_thread()
@@ -546,11 +547,11 @@ def test_menu_selection_loads_model_and_applies_ready_status_on_ui_thread(make_a
     monkeypatch.setattr(ui_module, "_call_on_main_thread", dispatch)
     app, *_ = make_app(asr_model_loader=load)
     app.app.subscribe(lambda snapshot: ready.set() if snapshot.model_load_status == "ready" else None)
-    app.change_model(app._menu_item("Модель: antony66/whisper-large-v3-russian"))
+    app.change_model(app._menu_item(f"Модель: {model}"))
     try:
         assert entered.wait(3)
         assert "⏳ загрузка…" in app.model_item.title
-        assert calls == [Config.WHISPER_RUSSIAN_MODEL_REPO]
+        assert calls == [model]
         monkeypatch.setattr(app, "_refresh_history_menu", lambda: refreshes.append("history"))
         monkeypatch.setattr(app, "_refresh_input_device_menu", lambda: refreshes.append("devices"))
     finally:

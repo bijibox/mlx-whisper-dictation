@@ -20,6 +20,7 @@ def make_audio(seconds=1.0, amplitude=0.01):
     [
         (Config.WHISPER_RUSSIAN_MODEL_REPO, "prepare_transformers_whisper_model"),
         (Config.NOESIS_WHISPER_MODEL_REPO, "prepare_transformers_whisper_model"),
+        (Config.OPENAI_WHISPER_MODEL_REPO, "prepare_transformers_whisper_model"),
         (Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL, "get_cached_gigaam_multilingual_model"),
         (Config.GIGAAM_MODEL_REPO, "_get_cached_gigaam_model"),
         ("mlx-community/Qwen3-ASR-1.7B-8bit", "_get_cached_qwen_model"),
@@ -102,7 +103,7 @@ def test_background_load_cannot_replace_weights_during_transcription(monkeypatch
     assert transcribed.is_set()
 
 
-@pytest.mark.parametrize("model", [" ANTONY66/whisper-large-v3-russian ", Config.NOESIS_WHISPER_MODEL_REPO])
+@pytest.mark.parametrize("model", [" ANTONY66/whisper-large-v3-russian ", Config.NOESIS_WHISPER_MODEL_REPO, " OPENAI/whisper-large-v3 "])
 def test_whisper_dispatch_uses_transformers_and_releases_before_mlx(monkeypatch, model):
     """Исходные Safetensors идут в Transformers, а следующая MLX-модель освобождает их память."""
     calls: list[object] = []

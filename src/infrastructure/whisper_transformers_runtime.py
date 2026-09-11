@@ -42,9 +42,15 @@ class _ModelPreset:
     revision: str
     force_russian: bool = False
     prefer_bfloat16: bool = False
+    use_timestamps: bool = False
 
 
 _MODEL_PRESETS = {
+    Config.OPENAI_WHISPER_MODEL_REPO.lower(): _ModelPreset(
+        Config.OPENAI_WHISPER_MODEL_REPO,
+        Config.OPENAI_WHISPER_REVISION,
+        use_timestamps=True,
+    ),
     Config.WHISPER_RUSSIAN_MODEL_REPO.lower(): _ModelPreset(
         Config.WHISPER_RUSSIAN_MODEL_REPO,
         Config.WHISPER_RUSSIAN_REVISION,
@@ -61,7 +67,7 @@ _MODEL_CACHE: dict[str, WhisperTransformersRuntime] = {}
 _SNAPSHOT_FILES = (
     "config.json", "generation_config.json", "preprocessor_config.json", "processor_config.json",
     "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json",
-    "normalizer.json", "vocab.json", "merges.txt", "model*.safetensors", "model.safetensors.index.json",
+    "normalizer.json", "vocab.json", "merges.txt", "model.safetensors", "model-*.safetensors", "model.safetensors.index.json",
 )
 
 
@@ -208,6 +214,8 @@ def run_transformers_whisper_transcription(
                 result["dictionary_warning"] = f"Словарь не применён: {error} Откройте редактор словаря."
 
         special_ids = set(runtime.processor.tokenizer.all_special_ids)
+        if preset.use_timestamps:
+            special_ids.update(runtime.processor.tokenizer.timestamp_ids())
         with runtime.torch.inference_mode():
             for chunk_start in range(0, len(audio), chunk_samples):
                 chunk = audio[chunk_start : chunk_start + chunk_samples]
@@ -224,7 +232,8 @@ def run_transformers_whisper_transcription(
                     task="transcribe",
                     num_beams=5,
                     do_sample=False,
-                    return_timestamps=False,
+                    # Временные метки предотвращают повтор фразы у OpenAI со словарём и beam search.
+                    return_timestamps=preset.use_timestamps,
                     condition_on_prev_tokens=False,
                     max_length=runtime.model.config.max_target_positions,
                     **prompt_kwargs,

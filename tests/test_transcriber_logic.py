@@ -773,3 +773,10 @@ def test_transcribe_to_text_applies_postprocessing_rules(app_module, monkeypatch
     )
 
     assert result == TRANSCRIBE_TO_TEXT_POSTPROCESSING_SCENARIO.expected_text
+
+
+def test_openai_whisper_diagnostics_identifies_transformers_backend(app_module):
+    """Диагностика исходного Whisper указывает Transformers."""
+    transcriber = make_transcriber(app_module)
+    transcriber.model_name = Config.OPENAI_WHISPER_MODEL_REPO
+    assert transcriber._asr_backend_name() == "openai-whisper-transformers"

@@ -791,6 +791,8 @@ class TranscriptionUseCases:
 
     def _asr_backend_name(self) -> str:
         """Возвращает короткое имя ASR backend-а по текущей модели."""
+        if self.model_name.strip().lower() == Config.OPENAI_WHISPER_MODEL_REPO.lower():
+            return "openai-whisper-transformers"
         if self.model_name.strip().lower() == Config.WHISPER_RUSSIAN_MODEL_REPO.lower():
             return "whisper-russian-transformers"
         if self.model_name.strip().lower() == Config.NOESIS_WHISPER_MODEL_REPO.lower():

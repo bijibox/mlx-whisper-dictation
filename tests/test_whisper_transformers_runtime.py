@@ -29,7 +29,10 @@ def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" �
             return prompt_tokens + 1
 
     class FakeProcessor:
-        tokenizer = SimpleNamespace(all_special_ids=[50257, 50258, 50263, 50360, 50364])
+        tokenizer = SimpleNamespace(
+            all_special_ids=[50257, 50258, 50263, 50360],
+            timestamp_ids=lambda: [50364],
+        )
 
         def get_prompt_ids(self, text, *, return_tensors):
             calls.prompts.append((text, return_tensors))
@@ -41,7 +44,7 @@ def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" �
 
         def batch_decode(self, ids, *, skip_special_tokens):
             assert skip_special_tokens is True
-            assert ids == [[50258, 50263, 50360, 50364, 10, 20, 50257]]
+            assert ids == [[50258, 50263, 50360, *([50364] if calls.generation[-1]["return_timestamps"] else []), 10, 20, 50257]]
             return [texts[(len(calls.generation) - 1) % len(texts)]]
 
     class FakeModel:
@@ -56,7 +59,8 @@ def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" �
 
         def generate(self, **kwargs):
             calls.generation.append(kwargs)
-            return SimpleNamespace(cpu=lambda: SimpleNamespace(tolist=lambda: [[50258, 50263, 50360, 50364, 10, 20, 50257]]))
+            tokens = [50258, 50263, 50360, *([50364] if kwargs["return_timestamps"] else []), 10, 20, 50257]
+            return SimpleNamespace(cpu=lambda: SimpleNamespace(tolist=lambda: [tokens]))
 
     def load(kind, repo, **kwargs):
         calls.loads.append((kind, repo, kwargs))
@@ -79,7 +83,7 @@ def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" �
     return calls
 
 
-@pytest.mark.parametrize("model", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO])
+@pytest.mark.parametrize("model", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO, Config.OPENAI_WHISPER_MODEL_REPO])
 def test_preloading_reuses_runtime_for_first_transcription(monkeypatch, model):
     """Выбор модели загружает веса без распознавания; первая диктовка использует те же веса."""
     calls = install_runtime(monkeypatch)
@@ -96,7 +100,7 @@ def test_preloading_reuses_runtime_for_first_transcription(monkeypatch, model):
     assert len(calls.generation) == 1
 
 
-@pytest.mark.parametrize("model", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO])
+@pytest.mark.parametrize("model", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO, Config.OPENAI_WHISPER_MODEL_REPO])
 def test_dictionary_prompt_ids_reach_every_chunk_on_selected_device(monkeypatch, model):
     calls = install_runtime(monkeypatch, prompt_tokens=223)
     result = runtime.run_transformers_whisper_transcription(np.ones(61 * 16000), model, "ru", dictionary=" Jira, MCP ")
@@ -120,18 +124,22 @@ def test_transformers_final_tokenizer_guard_keeps_transcription_on_overflow(monk
     assert result["text"] == "Привет"
 
 
+@pytest.mark.parametrize(("model", "revision"), [
+    (Config.WHISPER_RUSSIAN_MODEL_REPO, Config.WHISPER_RUSSIAN_REVISION),
+    (Config.OPENAI_WHISPER_MODEL_REPO, Config.OPENAI_WHISPER_REVISION),
+])
 @pytest.mark.parametrize(("mps_available", "device", "dtype"), [(True, "mps", "float16"), (False, "cpu", "float32")])
-def test_local_loader_uses_pinned_safetensors_and_available_device(monkeypatch, mps_available, device, dtype):
+def test_local_loader_uses_pinned_safetensors_and_available_device(monkeypatch, mps_available, device, dtype, model, revision):
     """На Apple Silicon выбирается MPS/FP16, без MPS доступен CPU/FP32."""
     calls = install_runtime(monkeypatch, mps_available=mps_available)
 
-    result = runtime.run_transformers_whisper_transcription(np.ones(16000), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru")
+    result = runtime.run_transformers_whisper_transcription(np.ones(16000), model, "ru")
 
     assert result["text"] == "Привет"
     assert result["total_tokens"] == 2
     loads = {kind: (repo, kwargs) for kind, repo, kwargs in calls.loads}
     assert loads["model"] == (
-        f"/cache/{Config.WHISPER_RUSSIAN_REVISION}",
+        f"/cache/{revision}",
         {
             "local_files_only": True,
             "dtype": dtype,
@@ -140,7 +148,7 @@ def test_local_loader_uses_pinned_safetensors_and_available_device(monkeypatch, 
         },
     )
     assert loads["processor"] == (
-        f"/cache/{Config.WHISPER_RUSSIAN_REVISION}",
+        f"/cache/{revision}",
         {"local_files_only": True},
     )
     assert (device, "model") in calls.transfers
@@ -150,11 +158,13 @@ def test_local_loader_uses_pinned_safetensors_and_available_device(monkeypatch, 
     assert calls.generation[0]["task"] == "transcribe"
     assert calls.generation[0]["do_sample"] is False
     assert calls.generation[0]["num_beams"] == 5
-    assert calls.generation[0]["return_timestamps"] is False
+    assert calls.generation[0]["return_timestamps"] is (model == Config.OPENAI_WHISPER_MODEL_REPO)
     assert calls.generation[0]["max_length"] == 448
 
 
-@pytest.mark.parametrize("model_repo", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO])
+@pytest.mark.parametrize("model_repo", [
+    Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO, Config.OPENAI_WHISPER_MODEL_REPO,
+])
 @pytest.mark.parametrize("sample_count", [16000, 480000, 480123, 960000])
 def test_all_audio_reaches_model_including_tail(monkeypatch, sample_count, model_repo):
     """Записи на границе 30 секунд и длиннее сохраняют все входные сэмплы."""
@@ -258,10 +268,11 @@ def test_noesis_loader_uses_bf16_with_compatible_fallbacks(monkeypatch, mps_avai
 
 
 @pytest.mark.parametrize(("language", "expected"), [(None, None), ("", None), ("ru", "ru"), ("EN_us", "en"), ("ja", "ja")])
-def test_noesis_preserves_selected_language_or_auto_detection(monkeypatch, language, expected):
-    """Многоязычная NOESIS получает выбранный язык, а автоматический режим не фиксирует русский."""
+@pytest.mark.parametrize("model", [Config.NOESIS_WHISPER_MODEL_REPO, Config.OPENAI_WHISPER_MODEL_REPO])
+def test_multilingual_preserves_selected_language_or_auto_detection(monkeypatch, language, expected, model):
+    """Многоязычный Whisper получает выбранный язык или автоматический режим."""
     calls = install_runtime(monkeypatch)
-    result = runtime.run_transformers_whisper_transcription(np.ones(100), Config.NOESIS_WHISPER_MODEL_REPO, language)
+    result = runtime.run_transformers_whisper_transcription(np.ones(100), model, language)
     assert calls.generation[0]["language"] == expected
     assert result["language"] == expected
 
@@ -388,3 +399,30 @@ def test_download_failure_does_not_start_loading_partial_model(monkeypatch, tmp_
     preset = runtime._MODEL_PRESETS[Config.WHISPER_RUSSIAN_MODEL_REPO.lower()]
     with pytest.raises(RuntimeError, match="не хватает файлов"):
         runtime._resolve_model_snapshot(preset)
+
+
+def test_snapshot_download_excludes_duplicate_weight_formats():
+    """Загружаются обычные Safetensors, без дополнительных FP32-копий и других форматов."""
+    from fnmatch import fnmatch
+
+    filenames = [
+        "model.safetensors", "model-00001-of-00002.safetensors",
+        "model.fp32-00001-of-00002.safetensors", "pytorch_model.bin", "flax_model.msgpack",
+    ]
+    selected = [name for name in filenames if any(fnmatch(name, pattern) for pattern in runtime._SNAPSHOT_FILES)]
+    assert selected == filenames[:2]
+
+
+def test_openai_dictionary_uses_timestamps_without_counting_them_as_text(monkeypatch):
+    """Диктовка со словарём использует временные метки; статистика считает только текст."""
+    calls = install_runtime(monkeypatch, texts=("Ты про нашего агента?",))
+    result = runtime.run_transformers_whisper_transcription(
+        np.ones(6 * 16000), Config.OPENAI_WHISPER_MODEL_REPO, "ru", dictionary="Codev, MCP",
+    )
+    assert len(calls.generation) == 1
+    assert calls.generation[0]["return_timestamps"] is True
+    assert calls.generation[0]["num_beams"] == 5
+    assert "prompt_ids" in calls.generation[0]
+    assert result["text"] == "Ты про нашего агента?"
+    assert result["total_tokens"] == 2
+    assert result["segments"][0]["tokens"] == 2
