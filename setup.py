@@ -157,6 +157,7 @@ setup_kwargs = {
     "description": "Офлайн-приложение диктовки для macOS на базе локальных ASR-моделей.",
     "long_description": README,
     "long_description_content_type": "text/markdown",
+    "package_data": {"src.infrastructure": ["asr_dictionary.txt"]},
     "options": {"py2app": OPTIONS},
 }
 

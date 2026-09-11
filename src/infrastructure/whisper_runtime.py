@@ -6,9 +6,15 @@ import inspect
 from typing import Any
 
 import mlx_whisper
+import numpy as np
+
+from ..domain.constants import Config
+from .asr_dictionary import measure_asr_dictionary
 
 
-def run_whisper_transcription(audio_data: object, model_name: str, language: str | None) -> dict[str, Any]:
+def run_whisper_transcription(
+    audio_data: object, model_name: str, language: str | None, *, dictionary: str = "",
+) -> dict[str, Any]:
     """Запускает один проход mlx_whisper с фиксированными runtime-параметрами."""
     kwargs: dict[str, Any] = {
         "language": language,
@@ -34,8 +40,34 @@ def run_whisper_transcription(audio_data: object, model_name: str, language: str
     elif signature is not None:
         kwargs.update({key: value for key, value in optional_kwargs.items() if key in signature.parameters})
 
-    result: dict[str, Any] = mlx_whisper.transcribe(
-        audio_data,
-        **kwargs,
-    )
+    prompt = dictionary.strip()
+    warning = ""
+    if prompt:
+        budget = measure_asr_dictionary(model_name, prompt)
+        if not budget.valid:
+            warning = f"Словарь не применён: {budget.status} Откройте редактор словаря."
+            prompt = ""
+    if prompt:
+        # MLX сбрасывает initial_prompt после первого окна при condition_on_previous_text=False.
+        # Отдельный вызов для каждой части сохраняет словарь без переноса распознанного текста.
+        audio = np.asarray(audio_data, dtype=np.float32).reshape(-1)
+        chunk_samples = Config.AUDIO_SAMPLE_RATE * 30
+        result: dict[str, Any] = {"text": "", "segments": [], "language": language}
+        texts = []
+        for start in range(0, len(audio), chunk_samples):
+            part = mlx_whisper.transcribe(audio[start : start + chunk_samples], initial_prompt=prompt, **kwargs)
+            texts.append(str(part.get("text", "")).strip())
+            result["language"] = part.get("language", result["language"])
+            offset = start / Config.AUDIO_SAMPLE_RATE
+            for segment in part.get("segments", []):
+                shifted = dict(segment)
+                for key in ("start", "end"):
+                    if key in shifted:
+                        shifted[key] += offset
+                result["segments"].append(shifted)
+        result["text"] = " ".join(text for text in texts if text)
+    else:
+        result = mlx_whisper.transcribe(audio_data, **kwargs)
+    if warning:
+        result["dictionary_warning"] = warning
     return result

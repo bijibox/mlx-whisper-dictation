@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -237,7 +238,7 @@ class TranscriptionUseCases:
         preferences: TranscriberPreferences | None = None,
         diagnostics_store: Any | None = None,
         audio_preprocessor: Callable[..., PreprocessedAudio] | None = None,
-        transcription_runner: Callable[[npt.NDArray[np.float32], str, str | None], dict[str, Any]] | None = None,
+        transcription_runner: Callable[..., dict[str, Any]] | None = None,
         type_text_via_cgevent: Callable[[str], None] | None = None,
         insert_text_via_ax: Callable[[str], None] | None = None,
         send_cmd_v: Callable[[], None] | None = None,
@@ -773,7 +774,20 @@ class TranscriptionUseCases:
         """Запускает один проход распознавания с заданными параметрами языка."""
         if self._transcription_runner is None:
             raise RuntimeError("Whisper runtime не настроен")
-        return self._transcription_runner(audio_data, self.model_name, language)
+        kwargs = {"dictionary": self.asr_dictionary} if self.asr_dictionary.strip() else {}
+        result = self._transcription_runner(audio_data, self.model_name, language, **kwargs)
+        if warning := result.get("dictionary_warning"):
+            self._notify_user_runtime("Словарь распознавания", str(warning))
+        return result
+
+    @property
+    def asr_dictionary(self) -> str:
+        """Возвращает общий словарь для поддерживающих подсказку моделей."""
+        return self.preferences.asr_dictionary
+
+    @asr_dictionary.setter
+    def asr_dictionary(self, text: str) -> None:
+        self.preferences = replace(self.preferences, asr_dictionary=text.strip())
 
     def _asr_backend_name(self) -> str:
         """Возвращает короткое имя ASR backend-а по текущей модели."""

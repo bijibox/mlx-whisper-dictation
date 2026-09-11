@@ -15,17 +15,25 @@ def isolated_cache(monkeypatch):
     monkeypatch.setattr(runtime, "_MODEL_CACHE", {})
 
 
-def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" Привет ",)):
+def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" Привет ",), prompt_tokens=4):
     """Подменяет загрузку и инференс, сохраняя аудио и параметры вызовов."""
-    calls = SimpleNamespace(loads=[], chunks=[], generation=[], transfers=[], cleanup=[])
+    calls = SimpleNamespace(loads=[], chunks=[], generation=[], transfers=[], cleanup=[], prompts=[])
 
     class FakeTensor:
         def to(self, *, device, dtype=None):
             calls.transfers.append((device, dtype))
             return self
 
+    class FakePromptTensor(FakeTensor):
+        def __len__(self):
+            return prompt_tokens + 1
+
     class FakeProcessor:
         tokenizer = SimpleNamespace(all_special_ids=[50257, 50258, 50263, 50360, 50364])
+
+        def get_prompt_ids(self, text, *, return_tensors):
+            calls.prompts.append((text, return_tensors))
+            return FakePromptTensor()
 
         def __call__(self, audio, **kwargs):
             calls.chunks.append((audio.copy(), kwargs))
@@ -86,6 +94,30 @@ def test_preloading_reuses_runtime_for_first_transcription(monkeypatch, model):
     assert result["text"] == "Привет"
     assert len(calls.loads) == 2
     assert len(calls.generation) == 1
+
+
+@pytest.mark.parametrize("model", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.NOESIS_WHISPER_MODEL_REPO])
+def test_dictionary_prompt_ids_reach_every_chunk_on_selected_device(monkeypatch, model):
+    calls = install_runtime(monkeypatch, prompt_tokens=223)
+    result = runtime.run_transformers_whisper_transcription(np.ones(61 * 16000), model, "ru", dictionary=" Jira, MCP ")
+    assert calls.prompts == [("Jira, MCP", "pt")]
+    assert ("mps", None) in calls.transfers
+    assert len(calls.generation) == 3
+    assert all(call["prompt_ids"] is calls.generation[0]["prompt_ids"] for call in calls.generation)
+    assert all(call["condition_on_prev_tokens"] is False for call in calls.generation)
+    assert all(call["max_length"] == 448 and call["max_new_tokens"] is None for call in calls.generation)
+    assert result["text"] == "Привет Привет Привет"
+    assert result["total_tokens"] == 6
+
+
+def test_transformers_final_tokenizer_guard_keeps_transcription_on_overflow(monkeypatch):
+    calls = install_runtime(monkeypatch, prompt_tokens=224)
+    result = runtime.run_transformers_whisper_transcription(
+        np.ones(16000), Config.WHISPER_RUSSIAN_MODEL_REPO, "ru", dictionary="Слишком длинный словарь",
+    )
+    assert "prompt_ids" not in calls.generation[0]
+    assert "dictionary_warning" in result
+    assert result["text"] == "Привет"
 
 
 @pytest.mark.parametrize(("mps_available", "device", "dtype"), [(True, "mps", "float16"), (False, "cpu", "float32")])

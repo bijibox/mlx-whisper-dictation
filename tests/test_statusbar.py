@@ -1914,3 +1914,42 @@ class TestStatusBarWithFakeController:
             ("start_recording", None),
             ("stop_recording", None),
         ]
+
+
+def test_dictionary_menu_opens_editor_with_saved_text_and_current_controller(monkeypatch):
+    from src.domain.asr_dictionary import DictionaryBudget
+
+    controller = cast("Any", FakeDictationController(make_snapshot()))
+    controller.asr_dictionary = "Jira, MCP"
+    saved: list[str] = []
+    controller.measure_asr_dictionary = lambda _text: DictionaryBudget(4, 223, "Whisper")
+    controller.change_asr_dictionary = saved.append
+    app = ui_module.StatusBarApp(cast("Any", controller))
+
+    def edit(text, measure, save):
+        assert text == "Jira, MCP"
+        assert measure(text).remaining == 219
+        save("Qwen")
+
+    monkeypatch.setattr(ui_module, "edit_asr_dictionary", edit)
+    scheduled: list[Callable[[], None]] = []
+    monkeypatch.setattr(ui_module, "callAfter", scheduled.append)
+    assert app.recognition_menu[app.dictionary_item.title] is app.dictionary_item
+    app.edit_dictionary(app.dictionary_item)
+    assert saved == []
+    assert len(scheduled) == 1
+    scheduled.pop()()
+    assert saved == ["Qwen"]
+
+
+def test_reopening_dictionary_preserves_draft_and_status_ticks(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+    controller = cast("Any", FakeDictationController(make_snapshot()))
+    controller.on_status_tick = lambda: calls.append("tick")
+    app = ui_module.StatusBarApp(controller)
+    app._dictionary_editor = cast("Any", SimpleNamespace(is_open=True, show=lambda: calls.append("show")))
+    app._show_dictionary_editor()
+    app.on_status_tick(None)
+    assert calls == ["show", "tick"]

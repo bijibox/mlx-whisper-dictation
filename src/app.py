@@ -12,6 +12,7 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from .domain.asr_dictionary import DictionaryBudget
 from .domain.audio import (
     audio_profile_for_input_device,
     input_device_name_matches,
@@ -387,10 +388,12 @@ class DictationApp:
         tts_speaker: TTSPort | None = None,
         settings_store: SettingsStoreProtocol | None = None,
         asr_model_loader: Callable[[str], None] | None = None,
+        dictionary_measurer: Callable[[str, str], DictionaryBudget] | None = None,
     ) -> None:
         self.settings_store = settings_store or _InMemorySettingsStore()
         self.recorder = recorder
         self.transcriber = transcriber
+        self._dictionary_measurer = dictionary_measurer
         self.llm_processor = llm_processor
         self.launch_config = launch_config
         self._configured_languages = launch_config.languages
@@ -1281,6 +1284,21 @@ class DictationApp:
     def change_model(self, model_repo: str) -> None:
         """Переключает модель распознавания."""
         self.settings_use_cases.change_model(model_repo)
+
+    @property
+    def asr_dictionary(self) -> str:
+        """Возвращает сохранённый текст общего словаря распознавания."""
+        return self.transcriber.asr_dictionary
+
+    def measure_asr_dictionary(self, text: str) -> DictionaryBudget:
+        """Возвращает расход токенов для модели, выбранной в меню."""
+        if self._dictionary_measurer is None:
+            return DictionaryBudget(0, 0, "", "Счётчик токенов не настроен.")
+        return self._dictionary_measurer(self.model_repo, text)
+
+    def change_asr_dictionary(self, text: str) -> None:
+        """Проверяет и сохраняет словарь, применяя его к следующим диктовкам."""
+        self.settings_use_cases.change_asr_dictionary(text)
 
     def change_max_time(self, max_time: float | None) -> None:
         """Переключает лимит записи."""

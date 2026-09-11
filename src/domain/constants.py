@@ -104,6 +104,7 @@ class Config:
     LLM_OBSIDIAN_RESPONSE_CHAR_LIMIT = 2000
     DOWNLOAD_COMPLETE_PCT = 100
     DEFAULTS_KEY_MODEL = "selected_model"
+    DEFAULTS_KEY_ASR_DICTIONARY = "asr_dictionary"
     DEFAULTS_KEY_LANGUAGE = "selected_language"
     DEFAULTS_KEY_INPUT_DEVICE_INDEX = "input_device_index"
     DEFAULTS_KEY_INPUT_DEVICE_NAME = "input_device_name"

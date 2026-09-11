@@ -95,6 +95,16 @@ class SettingsUseCases:
         LOGGER.info("⏱ Обновлен лимит записи: %s", Config.format_max_time_status(self.runtime.max_time))
         self.publish_snapshot()
 
+    def change_asr_dictionary(self, text: str) -> None:
+        """Сохраняет словарь только после проверки лимита текущего токенизатора."""
+        normalized = text.strip()
+        budget = self.runtime.measure_asr_dictionary(normalized)
+        if not budget.valid:
+            raise ValueError(budget.status)
+        self.settings_store.save_str(Config.DEFAULTS_KEY_ASR_DICTIONARY, normalized)
+        self.transcriber.asr_dictionary = normalized
+        self.publish_snapshot()
+
     def toggle_recording_notification(self) -> None:
         """Переключает уведомление о старте записи."""
         self.runtime.show_recording_notification = not self.runtime.show_recording_notification

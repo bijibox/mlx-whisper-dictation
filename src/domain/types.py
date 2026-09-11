@@ -529,6 +529,8 @@ class TranscriberPreferences:
     private_mode_enabled: bool
     total_tokens: int
 
+    asr_dictionary: str = ""
+
     @classmethod
     def from_store(cls, settings_store: SettingsStoreProtocol) -> TranscriberPreferences:
         """Читает настройки транскрайбера из persistence-слоя."""
@@ -556,6 +558,7 @@ class TranscriberPreferences:
             llm_clipboard_enabled=settings_store.load_bool(Config.DEFAULTS_KEY_LLM_CLIPBOARD, fallback=True),
             private_mode_enabled=settings_store.load_bool(Config.DEFAULTS_KEY_PRIVATE_MODE, fallback=False),
             total_tokens=max(settings_store.load_int(Config.DEFAULTS_KEY_TOTAL_TOKENS, fallback=0), 0),
+            asr_dictionary=settings_store.load_str(Config.DEFAULTS_KEY_ASR_DICTIONARY, fallback="") or "",
         )
 
     def with_private_mode(self, enabled: object) -> TranscriberPreferences:

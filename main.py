@@ -45,6 +45,7 @@ from src.domain.types import (  # noqa: F401
     RecordedAudio,
     TranscriberPreferences,
 )
+from src.infrastructure.asr_dictionary import initialize_asr_dictionary, measure_asr_dictionary
 from src.infrastructure.asr_runtime import prepare_asr_model, run_asr_transcription
 from src.infrastructure.audio_preprocessing import preprocess_recorded_audio, resample_to_16k  # noqa: F401
 from src.infrastructure.audio_runtime import Recorder, list_input_devices
@@ -272,6 +273,7 @@ def main() -> None:
         warn_missing_input_monitoring_permission()
 
     app_preferences = AppPreferences.from_store(defaults)
+    initialize_asr_dictionary(defaults)
     transcriber_preferences = TranscriberPreferences.from_store(defaults)
 
     transcriber = SpeechTranscriber(
@@ -374,6 +376,7 @@ def main() -> None:
         tts_speaker=tts_speaker,
         settings_store=defaults,
         asr_model_loader=prepare_asr_model,
+        dictionary_measurer=measure_asr_dictionary,
     )
     app = StatusBarApp(cast("Any", app_controller))
     key_listener = hotkey_listener_factory.create_listener(app_controller)

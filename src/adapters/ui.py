@@ -29,6 +29,9 @@ from ..domain.reader_constants import (
 if TYPE_CHECKING:
     from ..domain.ports import StatusBarControllerProtocol
     from ..domain.types import AppSnapshot, MicrophoneProfile
+    from .dictionary_dialog import DictionaryEditor
+
+from .dictionary_dialog import edit_asr_dictionary
 
 LOGGER = logging.getLogger(__name__)
 
@@ -72,6 +75,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         """Создаёт menu bar приложение, привязанное к контроллеру диктовки."""
         super().__init__("whisper", "⏯")
         self.app = app
+        self._dictionary_editor: DictionaryEditor | None = None
         self._history_title_to_text: dict[str, str] = {}
         self._microphone_profile_titles: dict[str, MicrophoneProfile] = {}
         self._delete_microphone_profile_titles: dict[str, MicrophoneProfile] = {}
@@ -176,6 +180,8 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         self.recognition_menu = rumps.MenuItem("🧠 Распознавание")
         self.recognition_menu.add(self.model_item)
         self.recognition_menu.add(self.language_item)
+        self.dictionary_item = rumps.MenuItem("📚 Словарь распознавания…", callback=self.edit_dictionary)
+        self.recognition_menu.add(self.dictionary_item)
         self.recognition_menu.add(self.max_time_item)
         self.recognition_menu.add(self.performance_menu)
 
@@ -1059,6 +1065,19 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         if selected_model is None:
             return
         self.app.change_model(selected_model)
+
+    def edit_dictionary(self, _sender: rumps.MenuItem) -> None:
+        """Открывает редактор после завершения обработки нажатия в меню macOS."""
+        callAfter(self._show_dictionary_editor)
+
+    def _show_dictionary_editor(self) -> None:
+        """Повторно показывает открытый черновик или создаёт новое немодальное окно."""
+        if self._dictionary_editor is not None and self._dictionary_editor.is_open:
+            self._dictionary_editor.show()
+            return
+        self._dictionary_editor = edit_asr_dictionary(
+            self.app.asr_dictionary, self.app.measure_asr_dictionary, self.app.change_asr_dictionary,
+        )
 
     def change_max_time(self, sender: rumps.MenuItem) -> None:
         """Переключает лимит записи."""

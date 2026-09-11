@@ -1,0 +1,6 @@
+Технический разговор.
+Jira, Confluence, MCP
+GitHub, GitLab, Python, Docker, Kubernetes, API,
+vLLM, SGLang, LiteLLM, Qwen, DeepSeek, GLM
+H100, H200, B200, B300, CUDA, Hugging Face, RTX.
+хардкодить

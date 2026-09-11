@@ -15,6 +15,7 @@ import numpy as np
 from huggingface_hub import snapshot_download
 from huggingface_hub.errors import LocalEntryNotFoundError
 
+from ..domain.asr_dictionary import WHISPER_DICTIONARY_LIMIT
 from ..domain.constants import Config
 
 LOGGER = logging.getLogger(__name__)
@@ -172,7 +173,9 @@ def prepare_transformers_whisper_model(model_name: str) -> None:
         _get_cached_runtime(preset.repo)
 
 
-def run_transformers_whisper_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
+def run_transformers_whisper_transcription(
+    audio_data: Any, model_name: str, language: str | None, *, dictionary: str = "",
+) -> dict[str, Any]:
     """Распознаёт речь из памяти, сохраняя язык и все 30-секундные части записи."""
     preset = _MODEL_PRESETS[model_name.strip().lower()]
     normalized_language = language.strip().lower().replace("_", "-").split("-", maxsplit=1)[0] if language else None
@@ -190,6 +193,19 @@ def run_transformers_whisper_transcription(audio_data: Any, model_name: str, lan
     chunk_samples = Config.AUDIO_SAMPLE_RATE * _MAX_AUDIO_SECONDS
     with _RUN_LOCK:
         runtime = _get_cached_runtime(preset.repo)
+
+        prompt_kwargs: dict[str, Any] = {}
+        if dictionary.strip():
+            try:
+                prompt_ids = runtime.processor.get_prompt_ids(dictionary.strip(), return_tensors="pt")
+                limit = min(WHISPER_DICTIONARY_LIMIT, runtime.model.config.max_target_positions // 2 - 1)
+                if len(prompt_ids) - 1 > limit:
+                    raise ValueError(f"Лимит словаря: {limit} токена.")
+                prompt_kwargs["prompt_ids"] = prompt_ids.to(device=runtime.device)
+                # Учитываем весь префикс в max_length, не наследуем max_new_tokens из пресета.
+                prompt_kwargs["max_new_tokens"] = None
+            except ValueError as error:
+                result["dictionary_warning"] = f"Словарь не применён: {error} Откройте редактор словаря."
 
         special_ids = set(runtime.processor.tokenizer.all_special_ids)
         with runtime.torch.inference_mode():
@@ -211,6 +227,7 @@ def run_transformers_whisper_transcription(audio_data: Any, model_name: str, lan
                     return_timestamps=False,
                     condition_on_prev_tokens=False,
                     max_length=runtime.model.config.max_target_positions,
+                    **prompt_kwargs,
                 )
                 token_ids = generated.cpu().tolist()
                 text = str(runtime.processor.batch_decode(token_ids, skip_special_tokens=True)[0]).strip()

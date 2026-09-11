@@ -910,3 +910,31 @@ def test_copy_history_text_uses_injected_clipboard_service(monkeypatch):
     controller.copy_history_text("готовый текст")
 
     assert written_texts == ["готовый текст"]
+
+
+def test_dictionary_controller_measures_current_model_and_saves_to_transcriber(monkeypatch):
+    from src.domain.asr_dictionary import DictionaryBudget
+
+    controller, _, transcriber = make_controller(monkeypatch)
+    transcriber.asr_dictionary = "Jira"
+    measurements = []
+
+    def measure(model, text):
+        measurements.append((model, text))
+        return DictionaryBudget(4, 223, "Whisper")
+
+    controller._dictionary_measurer = measure
+    assert controller.asr_dictionary == "Jira"
+    controller.change_asr_dictionary("MCP")
+    assert transcriber.asr_dictionary == "MCP"
+    assert measurements == [(controller.model_repo, "MCP")]
+    controller.change_model(Config.WHISPER_RUSSIAN_MODEL_REPO)
+    assert controller.measure_asr_dictionary("API").valid
+    assert measurements[-1] == (Config.WHISPER_RUSSIAN_MODEL_REPO, "API")
+
+
+def test_dictionary_controller_requires_working_counter(monkeypatch):
+    controller, _, _ = make_controller(monkeypatch)
+    budget = controller.measure_asr_dictionary("Jira")
+    assert not budget.valid
+    assert "не настроен" in budget.error

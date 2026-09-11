@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import logging
 import threading
 from importlib import import_module
@@ -22,14 +21,15 @@ try:
 except ImportError:
     load_mlx_audio_stt_model = None
 
-import mlx_whisper
-
+from ..domain.asr_dictionary import dictionary_backend
 from ..domain.constants import Config
+from .asr_dictionary import measure_asr_dictionary
 from .gigaam_multilingual_runtime import (
     get_cached_gigaam_multilingual_model,
     is_gigaam_multilingual_large_ctc_model,
     run_gigaam_multilingual_transcription,
 )
+from .whisper_runtime import run_whisper_transcription
 from .whisper_transformers_runtime import (
     is_transformers_whisper_model,
     prepare_transformers_whisper_model,
@@ -281,46 +281,22 @@ def _normalize_qwen_segments(segments: object) -> list[dict[str, Any]]:
     return normalized_segments
 
 
-def run_whisper_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
-    """Запускает один проход mlx_whisper с фиксированными runtime-параметрами."""
-    kwargs: dict[str, Any] = {
-        "language": language,
-        "path_or_hf_repo": model_name,
-        "condition_on_previous_text": False,
-        "hallucination_silence_threshold": 2.0,
-        "temperature": 0.0,
-    }
-    optional_kwargs = {
-        "no_speech_threshold": 0.6,
-        "compression_ratio_threshold": 2.4,
-        "logprob_threshold": -1.0,
-    }
-    try:
-        signature = inspect.signature(mlx_whisper.transcribe)
-    except (TypeError, ValueError):
-        signature = None
-    accepts_kwargs = signature is None or any(
-        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values()
-    )
-    if accepts_kwargs:
-        kwargs.update(optional_kwargs)
-    elif signature is not None:
-        kwargs.update({key: value for key, value in optional_kwargs.items() if key in signature.parameters})
-
-    result: dict[str, Any] = mlx_whisper.transcribe(
-        audio_data,
-        **kwargs,
-    )
-    return result
-
-
-def run_qwen_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
+def run_qwen_transcription(
+    audio_data: Any, model_name: str, language: str | None, *, dictionary: str = "",
+) -> dict[str, Any]:
     """Запускает один проход Qwen3-ASR через mlx-audio без промежуточного WAV."""
     if mx is None:
         raise RuntimeError("Не удалось импортировать MLX runtime для Qwen3-ASR.")
 
     model = _get_cached_qwen_model(model_name)
     generate_kwargs: dict[str, object] = {}
+    warning = ""
+    if dictionary.strip():
+        budget = measure_asr_dictionary(model_name, dictionary, tokenizer=getattr(model, "_tokenizer", None))
+        if budget.valid:
+            generate_kwargs["system_prompt"] = dictionary.strip()
+        else:
+            warning = f"Словарь не применён: {budget.status} Откройте редактор словаря."
     qwen_language = _map_qwen_language(language)
     if qwen_language is not None:
         generate_kwargs["language"] = qwen_language
@@ -332,7 +308,7 @@ def run_qwen_transcription(audio_data: Any, model_name: str, language: str | Non
     detected_language = _coerce_optional_text(getattr(result, "language", None)) or qwen_language
     normalized_segments = _normalize_qwen_segments(getattr(result, "segments", []))
 
-    return {
+    normalized_result = {
         "text": _coerce_optional_text(getattr(result, "text", "")) or "",
         "language": detected_language,
         "segments": normalized_segments,
@@ -340,6 +316,9 @@ def run_qwen_transcription(audio_data: Any, model_name: str, language: str | Non
         "generation_tokens": generation_tokens,
         "total_tokens": total_tokens,
     }
+    if warning:
+        normalized_result["dictionary_warning"] = warning
+    return normalized_result
 
 
 def run_gigaam_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
@@ -396,19 +375,39 @@ def run_gigaam_transcription(audio_data: Any, model_name: str, language: str | N
     }
 
 
-def run_asr_transcription(audio_data: Any, model_name: str, language: str | None) -> dict[str, Any]:
+def run_asr_transcription(
+    audio_data: Any, model_name: str, language: str | None, *, dictionary: str = "",
+) -> dict[str, Any]:
     """Выбирает подходящий локальный ASR backend по имени модели."""
     with _ASR_OPERATION_LOCK:
+        prompt_kwargs = {}
+        warning = ""
+        if dictionary.strip() and dictionary_backend(model_name):
+            if is_qwen_asr_model(model_name):
+                # Токенизатор впервые скачанной Qwen будет доступен после загрузки модели.
+                prompt_kwargs["dictionary"] = dictionary.strip()
+            else:
+                budget = measure_asr_dictionary(model_name, dictionary)
+                if budget.valid:
+                    prompt_kwargs["dictionary"] = dictionary.strip()
+                else:
+                    warning = f"Словарь не применён: {budget.status} Откройте редактор словаря."
         if is_transformers_whisper_model(model_name):
-            return run_transformers_whisper_transcription(audio_data, model_name, language)
-        release_transformers_whisper_runtime()
-        if is_gigaam_multilingual_large_ctc_model(model_name):
-            return run_gigaam_multilingual_transcription(audio_data, model_name, language)
-        if is_gigaam_asr_model(model_name):
-            return run_gigaam_transcription(audio_data, model_name, language)
-        if is_qwen_asr_model(model_name):
-            return run_qwen_transcription(audio_data, model_name, language)
-        return run_whisper_transcription(audio_data, model_name, language)
+            result = run_transformers_whisper_transcription(audio_data, model_name, language, **prompt_kwargs)
+        else:
+            release_transformers_whisper_runtime()
+            if is_gigaam_multilingual_large_ctc_model(model_name):
+                result = run_gigaam_multilingual_transcription(audio_data, model_name, language)
+            elif is_gigaam_asr_model(model_name):
+                result = run_gigaam_transcription(audio_data, model_name, language)
+            elif is_qwen_asr_model(model_name):
+                result = run_qwen_transcription(audio_data, model_name, language, **prompt_kwargs)
+            else:
+                result = run_whisper_transcription(audio_data, model_name, language, **prompt_kwargs)
+        if warning:
+            LOGGER.warning("%s", warning)
+            result["dictionary_warning"] = warning
+        return result
 
 
 def prepare_asr_model(model_name: str) -> None:

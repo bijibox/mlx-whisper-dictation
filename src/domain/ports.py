@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from .asr_dictionary import DictionaryBudget
     from .reader_types import TTSVoice
     from .types import (
         AppSnapshot,
@@ -35,6 +36,7 @@ class StatusBarControllerProtocol(Protocol):
     elapsed_time: int
     model_name: str
     model_repo: str
+    asr_dictionary: str
     hotkey_status: str
     secondary_hotkey_status: str
     llm_hotkey_status: str
@@ -131,6 +133,14 @@ class StatusBarControllerProtocol(Protocol):
 
     def change_max_time(self, max_time: float | None) -> None:
         """Меняет лимит записи."""
+        ...
+
+    def measure_asr_dictionary(self, text: str) -> DictionaryBudget:
+        """Возвращает текущий расход токенов словаря."""
+        ...
+
+    def change_asr_dictionary(self, text: str) -> None:
+        """Проверяет и сохраняет словарь распознавания."""
         ...
 
     def suggest_microphone_profile_name(self) -> str:
