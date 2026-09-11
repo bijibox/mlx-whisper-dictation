@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import gc
+import json
 import logging
 import threading
 from dataclasses import dataclass
 from importlib import import_module
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+from huggingface_hub import snapshot_download
+from huggingface_hub.errors import LocalEntryNotFoundError
 
 from ..domain.constants import Config
 
@@ -53,6 +57,45 @@ _MODEL_PRESETS = {
 }
 _MODEL_CACHE: dict[str, WhisperTransformersRuntime] = {}
 
+_SNAPSHOT_FILES = (
+    "config.json", "generation_config.json", "preprocessor_config.json", "processor_config.json",
+    "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json",
+    "normalizer.json", "vocab.json", "merges.txt", "model*.safetensors", "model.safetensors.index.json",
+)
+
+
+def _complete_snapshot(path: Path) -> bool:
+    """Проверяет наличие процессора, токенизатора и всех весов в локальном снимке."""
+    required = ("config.json", "generation_config.json", "preprocessor_config.json", "tokenizer_config.json")
+    if not all((path / name).is_file() for name in required):
+        return False
+    if not (path / "tokenizer.json").is_file() and not all((path / name).is_file() for name in ("vocab.json", "merges.txt")):
+        return False
+    if (path / "model.safetensors").is_file():
+        return True
+    try:
+        index = json.loads((path / "model.safetensors.index.json").read_text(encoding="utf-8"))
+        weights = index["weight_map"].values()
+        return bool(weights) and all((path / name).is_file() for name in weights)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return False
+
+
+def _resolve_model_snapshot(preset: _ModelPreset) -> str:
+    """Использует полный кэш без сети; при отсутствии файлов скачивает только недостающее."""
+    try:
+        cached_path = Path(snapshot_download(preset.repo, revision=preset.revision, local_files_only=True))
+    except LocalEntryNotFoundError:
+        cached_path = None
+    if cached_path is not None and _complete_snapshot(cached_path):
+        LOGGER.info("🧠 Локальный кэш %s найден; загружаю веса с диска в память без скачивания", preset.repo)
+        return str(cached_path)
+    LOGGER.info("🧠 Кэш %s неполный; скачиваю недостающие файлы модели", preset.repo)
+    downloaded_path = Path(snapshot_download(preset.repo, revision=preset.revision, allow_patterns=list(_SNAPSHOT_FILES)))
+    if not _complete_snapshot(downloaded_path):
+        raise RuntimeError(f"В локальном кэше {preset.repo} не хватает файлов модели или токенизатора.")
+    return str(downloaded_path)
+
 
 def is_transformers_whisper_model(model_name: str) -> bool:
     """Отличает исходный Transformers checkpoint от моделей в формате MLX."""
@@ -74,14 +117,15 @@ def load_transformers_whisper_runtime(model_name: str) -> WhisperTransformersRun
     dtype = torch.float16 if device == "mps" else torch.float32
     if device == "mps" and preset.prefer_bfloat16 and torch.backends.mps.is_macos_or_newer(14, 0):
         dtype = torch.bfloat16
-    LOGGER.info("🧠 Загрузка %s: устройство=%s, точность=%s", preset.repo, device, dtype)
+    source = _resolve_model_snapshot(preset)
+    LOGGER.info("🧠 Загрузка %s в память: устройство=%s, точность=%s", preset.repo, device, dtype)
     processor = transformers.AutoProcessor.from_pretrained(
-        preset.repo,
-        revision=preset.revision,
+        source,
+        local_files_only=True,
     )
     model = transformers.WhisperForConditionalGeneration.from_pretrained(
-        preset.repo,
-        revision=preset.revision,
+        source,
+        local_files_only=True,
         dtype=dtype,
         use_safetensors=True,
         attn_implementation="sdpa",

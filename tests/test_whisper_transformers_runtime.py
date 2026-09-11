@@ -67,6 +67,7 @@ def install_runtime(monkeypatch, *, mps_available=True, macos14=True, texts=(" �
         inference_mode=nullcontext,
     )
     monkeypatch.setattr(runtime, "import_module", lambda name: {"torch": fake_torch, "transformers": fake_transformers}[name])
+    monkeypatch.setattr(runtime, "_resolve_model_snapshot", lambda preset: f"/cache/{preset.revision}")
     return calls
 
 
@@ -98,17 +99,17 @@ def test_local_loader_uses_pinned_safetensors_and_available_device(monkeypatch, 
     assert result["total_tokens"] == 2
     loads = {kind: (repo, kwargs) for kind, repo, kwargs in calls.loads}
     assert loads["model"] == (
-        "antony66/whisper-large-v3-russian",
+        f"/cache/{Config.WHISPER_RUSSIAN_REVISION}",
         {
-            "revision": "3c24e46392ff376009a176ad290fe83e368edf7a",
+            "local_files_only": True,
             "dtype": dtype,
             "use_safetensors": True,
             "attn_implementation": "sdpa",
         },
     )
     assert loads["processor"] == (
-        Config.WHISPER_RUSSIAN_MODEL_REPO,
-        {"revision": Config.WHISPER_RUSSIAN_REVISION},
+        f"/cache/{Config.WHISPER_RUSSIAN_REVISION}",
+        {"local_files_only": True},
     )
     assert (device, "model") in calls.transfers
     assert (device, dtype) in calls.transfers
@@ -209,11 +210,11 @@ def test_noesis_loader_uses_bf16_with_compatible_fallbacks(monkeypatch, mps_avai
     result = runtime.run_transformers_whisper_transcription(np.ones(16000), Config.NOESIS_WHISPER_MODEL_REPO, "en")
     assert result["language"] == "en"
     assert calls.loads == [
-        ("processor", Config.NOESIS_WHISPER_MODEL_REPO, {"revision": "ece5148910646122a9e340c4ca0bfbb3d88fa376"}),
+        ("processor", f"/cache/{Config.NOESIS_WHISPER_REVISION}", {"local_files_only": True}),
         (
             "model",
-            Config.NOESIS_WHISPER_MODEL_REPO,
-            {"revision": Config.NOESIS_WHISPER_REVISION, "dtype": dtype, "use_safetensors": True, "attn_implementation": "sdpa"},
+            f"/cache/{Config.NOESIS_WHISPER_REVISION}",
+            {"local_files_only": True, "dtype": dtype, "use_safetensors": True, "attn_implementation": "sdpa"},
         ),
     ]
     assert (device, dtype) in calls.transfers
@@ -273,3 +274,85 @@ def test_failed_switch_does_not_keep_previous_checkpoint(monkeypatch):
     result = runtime.run_transformers_whisper_transcription(audio, Config.NOESIS_WHISPER_MODEL_REPO, "en")
     assert result["language"] == "en"
     assert list(runtime._MODEL_CACHE) == [Config.NOESIS_WHISPER_MODEL_REPO]
+
+
+def create_snapshot(path, *, sharded=False):
+    import json
+
+    path.mkdir(parents=True, exist_ok=True)
+    for name in ("config.json", "generation_config.json", "preprocessor_config.json", "tokenizer_config.json", "vocab.json", "merges.txt"):
+        (path / name).write_text("{}")
+    if sharded:
+        index = {"weight_map": {"a": "model-1.safetensors", "b": "model-2.safetensors"}}
+        (path / "model.safetensors.index.json").write_text(json.dumps(index))
+        (path / "model-1.safetensors").touch()
+        (path / "model-2.safetensors").touch()
+    else:
+        (path / "model.safetensors").touch()
+    return path
+
+
+@pytest.mark.parametrize("sharded", [True, False])
+def test_cached_snapshot_is_reused_without_online_lookup(monkeypatch, tmp_path, sharded):
+    cached = create_snapshot(tmp_path / "snapshot", sharded=sharded)
+    calls = []
+
+    def snapshot_download(repo, **kwargs):
+        calls.append((repo, kwargs))
+        assert kwargs.get("local_files_only") is True, "Повторный запуск не должен обращаться к сети"
+        return str(cached)
+
+    monkeypatch.setattr(runtime, "snapshot_download", snapshot_download)
+    preset = runtime._MODEL_PRESETS[Config.WHISPER_RUSSIAN_MODEL_REPO.lower()]
+    assert runtime._resolve_model_snapshot(preset) == str(cached)
+    assert calls == [(preset.repo, {"revision": preset.revision, "local_files_only": True})]
+
+
+@pytest.mark.parametrize("missing", ["model.safetensors", "vocab.json", "preprocessor_config.json"])
+def test_incomplete_snapshot_downloads_only_missing_files(monkeypatch, tmp_path, missing):
+    cached = create_snapshot(tmp_path / "snapshot")
+    (cached / missing).unlink()
+    calls = []
+
+    def snapshot_download(repo, **kwargs):
+        calls.append(kwargs)
+        if not kwargs.get("local_files_only"):
+            (cached / missing).touch()
+        return str(cached)
+
+    monkeypatch.setattr(runtime, "snapshot_download", snapshot_download)
+    preset = runtime._MODEL_PRESETS[Config.WHISPER_RUSSIAN_MODEL_REPO.lower()]
+    assert runtime._resolve_model_snapshot(preset) == str(cached)
+    assert calls[0] == {"revision": preset.revision, "local_files_only": True}
+    assert calls[1] == {"revision": preset.revision, "allow_patterns": list(runtime._SNAPSHOT_FILES)}
+
+
+def test_uncached_snapshot_downloads_pinned_revision(monkeypatch, tmp_path):
+    cached = create_snapshot(tmp_path / "snapshot")
+    calls = []
+
+    def snapshot_download(repo, **kwargs):
+        calls.append((repo, kwargs))
+        if kwargs.get("local_files_only"):
+            raise runtime.LocalEntryNotFoundError("Кэш отсутствует")
+        return str(cached)
+
+    monkeypatch.setattr(runtime, "snapshot_download", snapshot_download)
+    preset = runtime._MODEL_PRESETS[Config.NOESIS_WHISPER_MODEL_REPO.lower()]
+    assert runtime._resolve_model_snapshot(preset) == str(cached)
+    assert all(repo == preset.repo and kwargs["revision"] == preset.revision for repo, kwargs in calls)
+
+
+def test_missing_shard_and_invalid_index_are_not_complete_cache(tmp_path):
+    cached = create_snapshot(tmp_path / "snapshot", sharded=True)
+    (cached / "model-2.safetensors").unlink()
+    assert not runtime._complete_snapshot(cached)
+    (cached / "model.safetensors.index.json").write_text("не JSON")
+    assert not runtime._complete_snapshot(cached)
+
+
+def test_download_failure_does_not_start_loading_partial_model(monkeypatch, tmp_path):
+    monkeypatch.setattr(runtime, "snapshot_download", lambda *args, **kwargs: str(tmp_path))
+    preset = runtime._MODEL_PRESETS[Config.WHISPER_RUSSIAN_MODEL_REPO.lower()]
+    with pytest.raises(RuntimeError, match="не хватает файлов"):
+        runtime._resolve_model_snapshot(preset)
