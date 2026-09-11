@@ -1,0 +1,985 @@
+{
+  "audio": "20260911-122144-737.final.wav",
+  "model": "openai/whisper-large-v3",
+  "revision": "06f233fe06e710322aca913c1bc4249a0d71fce1",
+  "transformers": "5.4.0",
+  "control": "Повторное аудио: копии исходной записи с паузой 0.5 с; синтетический контроль, не отдельная живая диктовка.",
+  "results": [
+    {
+      "copies": 1,
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 3.04,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает? А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_repetition"
+    },
+    {
+      "copies": 1,
+      "trim": true,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 252,
+      "seconds": 2.3,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50490
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает? А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_repetition"
+    },
+    {
+      "copies": 1,
+      "trim": false,
+      "beams": 1,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 1.16,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает? А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_repetition"
+    },
+    {
+      "copies": 1,
+      "trim": false,
+      "beams": 5,
+      "dictionary": false,
+      "frames": 3000,
+      "seconds": 1.65,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_repetition"
+    },
+    {
+      "copies": 2,
+      "trim": true,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 554,
+      "seconds": 3.1,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает А модель сколько памяти занимает"
+      ],
+      "experiment": "check_dictator_repetition"
+    },
+    {
+      "copies": 2,
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 3.15,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает А модель сколько памяти занимает"
+      ],
+      "experiment": "check_dictator_repetition_control"
+    },
+    {
+      "copies": 2,
+      "trim": false,
+      "beams": 5,
+      "dictionary": false,
+      "frames": 3000,
+      "seconds": 2.65,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_repetition_control"
+    },
+    {
+      "copies": 3,
+      "trim": false,
+      "beams": 5,
+      "dictionary": false,
+      "frames": 3000,
+      "seconds": 1.59,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50793
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_repetition_control"
+    },
+    {
+      "copies": 1,
+      "timestamps": false,
+      "prompt_style": "default",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 3.3,
+      "ids": [
+        [
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает? А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt"
+    },
+    {
+      "copies": 1,
+      "timestamps": true,
+      "prompt_style": "one_line",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.71,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt"
+    },
+    {
+      "copies": 1,
+      "timestamps": true,
+      "prompt_style": "terms",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.04,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt"
+    },
+    {
+      "copies": 1,
+      "timestamps": true,
+      "prompt_style": "sentence",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.0,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt"
+    },
+    {
+      "copies": 2,
+      "timestamps": false,
+      "prompt_style": "default",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.23,
+      "ids": [
+        [
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает? А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt"
+    },
+    {
+      "copies": 2,
+      "timestamps": true,
+      "prompt_style": "one_line",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.51,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt"
+    },
+    {
+      "copies": 2,
+      "timestamps": true,
+      "prompt_style": "terms",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.31,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt"
+    },
+    {
+      "copies": 2,
+      "timestamps": true,
+      "prompt_style": "sentence",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.35,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt"
+    },
+    {
+      "copies": 1,
+      "timestamps": false,
+      "prompt_style": "one_line",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 1.72,
+      "ids": [
+        [
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt2"
+    },
+    {
+      "copies": 1,
+      "timestamps": false,
+      "prompt_style": "terms",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 1.41,
+      "ids": [
+        [
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt2"
+    },
+    {
+      "copies": 1,
+      "timestamps": false,
+      "prompt_style": "sentence",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 1.33,
+      "ids": [
+        [
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt2"
+    },
+    {
+      "copies": 2,
+      "timestamps": false,
+      "prompt_style": "one_line",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 1.92,
+      "ids": [
+        [
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt2"
+    },
+    {
+      "copies": 2,
+      "timestamps": false,
+      "prompt_style": "terms",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 1.71,
+      "ids": [
+        [
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt2"
+    },
+    {
+      "copies": 2,
+      "timestamps": false,
+      "prompt_style": "sentence",
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 1.72,
+      "ids": [
+        [
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_prompt2"
+    },
+    {
+      "copies": 1,
+      "length_penalty": 0.0,
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 3.27,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает? А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_length"
+    },
+    {
+      "copies": 1,
+      "length_penalty": 0.5,
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.19,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает? А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_length"
+    },
+    {
+      "copies": 1,
+      "length_penalty": 0.8,
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.21,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает? А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_length"
+    },
+    {
+      "copies": 2,
+      "length_penalty": 0.0,
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.44,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_length"
+    },
+    {
+      "copies": 2,
+      "length_penalty": 0.5,
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 3.2,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_length"
+    },
+    {
+      "copies": 2,
+      "length_penalty": 0.8,
+      "trim": false,
+      "beams": 5,
+      "dictionary": true,
+      "frames": 3000,
+      "seconds": 2.63,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          50642
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает А модель сколько памяти занимает"
+      ],
+      "experiment": "check_dictator_length"
+    },
+    {
+      "copies": 1,
+      "half": 0,
+      "trim": false,
+      "beams": 5,
+      "dictionary": false,
+      "frames": 3000,
+      "seconds": 2.33,
+      "ids": [
+        [
+          50365,
+          3450,
+          919,
+          2601,
+          698,
+          481,
+          11,
+          28838,
+          713,
+          12551,
+          1828,
+          1055,
+          13,
+          50426
+        ]
+      ],
+      "decoded": [
+        " Амадыр, сколько пандавов."
+      ],
+      "experiment": "check_dictator_halves"
+    },
+    {
+      "copies": 1,
+      "half": 1,
+      "trim": false,
+      "beams": 5,
+      "dictionary": false,
+      "frames": 3000,
+      "seconds": 1.1,
+      "ids": [
+        [
+          50365,
+          25396,
+          3310,
+          50428
+        ]
+      ],
+      "decoded": [
+        " занимает"
+      ],
+      "experiment": "check_dictator_halves"
+    },
+    {
+      "copies": 2,
+      "half": 0,
+      "trim": false,
+      "beams": 5,
+      "dictionary": false,
+      "frames": 3000,
+      "seconds": 1.42,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50491
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_halves"
+    },
+    {
+      "copies": 2,
+      "half": 1,
+      "trim": false,
+      "beams": 5,
+      "dictionary": false,
+      "frames": 3000,
+      "seconds": 1.41,
+      "ids": [
+        [
+          50365,
+          3450,
+          24104,
+          3908,
+          28838,
+          39164,
+          21689,
+          25396,
+          3310,
+          30,
+          50503
+        ]
+      ],
+      "decoded": [
+        " А модель сколько памяти занимает?"
+      ],
+      "experiment": "check_dictator_halves"
+    }
+  ],
+  "torch": "2.11.0"
+}

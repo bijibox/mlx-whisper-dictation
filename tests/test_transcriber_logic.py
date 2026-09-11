@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+import pytest
 from src.domain.constants import Config
 
 AppInfo = dict[str, str | int]
@@ -659,6 +660,45 @@ def test_transcribe_applies_postprocessing_rules_in_order(app_module, monkeypatc
 
     assert inserted == ["Привет"]
     assert history_added == ["Привет"]
+
+
+@pytest.mark.parametrize("phrase", ["А модель сколько памяти занимает?", "И сделай коммит"])
+def test_transcribe_preserves_repetition_in_insertion_and_history(app_module, monkeypatch, phrase):
+    """Постобработка не удаляет полный повтор, который мог быть произнесён намеренно."""
+    transcriber = make_transcriber(app_module)
+    inserted: list[str] = []
+    history: list[str] = []
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": f"{phrase} {phrase}"})
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", inserted.append)
+    monkeypatch.setattr(transcriber, "add_to_history", history.append)
+
+    transcriber.transcribe(make_audio(seconds=2.52), "ru")
+
+    assert inserted == [f"{phrase} {phrase}"]
+    assert history == [f"{phrase} {phrase}"]
+
+
+@pytest.mark.parametrize("phrase", ["А модель сколько памяти занимает?", "И сделай коммит"])
+def test_transcribe_to_text_preserves_repetition(app_module, monkeypatch, phrase):
+    """Сценарий возврата текста сохраняет повторы из ASR без догадок по одной строке."""
+    transcriber = make_transcriber(app_module)
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": f"{phrase} {phrase}"})
+    assert transcriber.transcribe_to_text(make_audio(), "ru") == f"{phrase} {phrase}"
+
+
+@pytest.mark.parametrize("phrase", ["А модель сколько памяти занимает?", "И сделай коммит"])
+def test_repetition_is_preserved_in_clipboard_fallback(app_module, monkeypatch, phrase):
+    """При отсутствии методов вставки в буфере остаются все слова из результата ASR."""
+    transcriber = make_transcriber(app_module)
+    transcriber.paste_cgevent_enabled = False
+    transcriber.paste_ax_enabled = False
+    transcriber.paste_clipboard_enabled = False
+    copied: list[str] = []
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": f"{phrase} {phrase}"})
+    monkeypatch.setattr(transcriber, "_copy_to_clipboard", copied.append)
+    monkeypatch.setattr(transcriber, "add_to_history", lambda *_args: None)
+    transcriber.transcribe(make_audio(), "ru")
+    assert copied == [f"{phrase} {phrase}"]
 
 
 def test_transcribe_can_disable_capitalization_rule(app_module, monkeypatch):

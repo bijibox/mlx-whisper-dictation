@@ -1,0 +1,92 @@
+[
+  {
+    "sample": "question",
+    "cache": true,
+    "seconds": 2.66,
+    "text": " А модель сколько памяти занимает? А модель сколько памяти занимает?",
+    "experiment": "check_dictator_cache"
+  },
+  {
+    "sample": "commit",
+    "cache": true,
+    "seconds": 1.52,
+    "text": " И сделай коммит И сделай коммит",
+    "experiment": "check_dictator_cache"
+  },
+  {
+    "sample": "question_twice",
+    "cache": true,
+    "seconds": 1.9,
+    "text": " А модель сколько памяти занимает А модель сколько памяти занимает",
+    "experiment": "check_dictator_cache"
+  },
+  {
+    "sample": "question",
+    "cache": false,
+    "seconds": 9.07,
+    "text": " А модель сколько памяти занимает? А модель сколько памяти занимает?",
+    "experiment": "check_dictator_cache"
+  },
+  {
+    "sample": "commit",
+    "cache": false,
+    "seconds": 5.52,
+    "text": " И сделай коммит И сделай коммит",
+    "experiment": "check_dictator_cache"
+  },
+  {
+    "sample": "question_twice",
+    "cache": false,
+    "seconds": 7.7,
+    "text": " А модель сколько памяти занимает А модель сколько памяти занимает",
+    "experiment": "check_dictator_cache"
+  },
+  {
+    "sample": "question",
+    "mode": "eager-fp16",
+    "cache": true,
+    "seconds": 3.18,
+    "text": " А модель сколько памяти занимает? А модель сколько памяти занимает?",
+    "experiment": "check_dictator_attention"
+  },
+  {
+    "sample": "commit",
+    "mode": "eager-fp16",
+    "cache": true,
+    "seconds": 1.34,
+    "text": " И сделай коммит И сделай коммит",
+    "experiment": "check_dictator_attention"
+  },
+  {
+    "sample": "question_twice",
+    "mode": "eager-fp16",
+    "cache": true,
+    "seconds": 1.74,
+    "text": " А модель сколько памяти занимает А модель сколько памяти занимает",
+    "experiment": "check_dictator_attention"
+  },
+  {
+    "sample": "question",
+    "mode": "sdpa-fp32",
+    "cache": true,
+    "seconds": 4.73,
+    "text": " А модель сколько памяти занимает? А модель сколько памяти занимает?",
+    "experiment": "check_dictator_attention"
+  },
+  {
+    "sample": "commit",
+    "mode": "sdpa-fp32",
+    "cache": true,
+    "seconds": 1.73,
+    "text": " И сделай коммит И сделай коммит",
+    "experiment": "check_dictator_attention"
+  },
+  {
+    "sample": "question_twice",
+    "mode": "sdpa-fp32",
+    "cache": true,
+    "seconds": 2.23,
+    "text": " А модель сколько памяти занимает А модель сколько памяти занимает",
+    "experiment": "check_dictator_attention"
+  }
+]
