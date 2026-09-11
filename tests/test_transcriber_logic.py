@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 from src.domain.constants import Config
+from src.domain.transcription import TextInputContext
 
 AppInfo = dict[str, str | int]
 
@@ -940,6 +941,129 @@ def test_transcribe_to_text_applies_postprocessing_rules(app_module, monkeypatch
     )
 
     assert result == TRANSCRIBE_TO_TEXT_POSTPROCESSING_SCENARIO.expected_text
+
+
+def test_dictation_uses_current_field_after_manual_input_and_field_switch(app_module, monkeypatch):
+    """Пунктуация определяется текущим полем, включая ручной текст и смену поля мышью."""
+    transcriber = make_transcriber(app_module)
+    transcriber.restore_trailing_period_on_next_dictation_enabled = True
+    field = [""]
+    inserted: list[str] = []
+    transcriber._text_input_context_reader = lambda: TextInputContext(field[0], "", False)
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_: {"text": "первая фраза."})
+
+    def insert(text):
+        inserted.append(text)
+        field[0] += text
+
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", insert)
+    transcriber.transcribe(make_audio(), "ru")
+    assert field[0] == "Первая фраза"
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_: {"text": "вторая фраза."})
+    transcriber.transcribe(make_audio(), "ru")
+    assert field[0] == "Первая фраза. Вторая фраза."
+    transcriber.transcribe(make_audio(), "ru")
+    assert field[0] == "Первая фраза. Вторая фраза. Вторая фраза."
+
+    field[0] = ""
+    transcriber.transcribe(make_audio(), "ru")
+    assert field[0] == "Вторая фраза"
+    field[0] = "Напечатано вручную! "
+    transcriber.handle_keyboard_activity()
+    transcriber.transcribe(make_audio(), "ru")
+    assert field[0] == "Напечатано вручную! Вторая фраза."
+    assert all("Напечатано вручную" not in item for item in transcriber.history)
+
+
+def test_short_sentence_duplicate_is_removed_before_contextual_insertion(app_module, monkeypatch):
+    """Серия из отчёта пользователя получает разделители, без повторённого предложения."""
+    transcriber = make_transcriber(app_module)
+    transcriber.restore_trailing_period_on_next_dictation_enabled = True
+    field = [""]
+    transcriber._text_input_context_reader = lambda: TextInputContext(field[0], "", False)
+    results = iter(["Проверяю", "Второе предложение. Второе предложение.", "И еще одно"])
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_: {"text": next(results)})
+
+    def insert(text):
+        field[0] += text
+
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", insert)
+    transcriber.transcribe(make_audio(), "ru")
+    assert field[0] == "Проверяю"
+    transcriber.transcribe(make_audio(), "ru")
+    assert field[0] == "Проверяю. Второе предложение."
+    transcriber.transcribe(make_audio(), "ru")
+    assert field[0] == "Проверяю. Второе предложение. И еще одно."
+    assert "Второе предложение. Второе предложение." in transcriber.history
+
+
+@pytest.mark.parametrize("before", ["Вот, например,", "Вот, например, "])
+@pytest.mark.parametrize("remove_period", [True, False])
+def test_dictation_after_comma_continues_same_sentence(app_module, monkeypatch, before, remove_period):
+    """Продолжение после запятой начинается со строчной вопреки правилу заглавной буквы."""
+    transcriber = make_transcriber(app_module)
+    transcriber.restore_trailing_period_on_next_dictation_enabled = True
+    transcriber.remove_trailing_period_for_single_sentence_enabled = remove_period
+    transcriber._text_input_context_reader = lambda: TextInputContext(before, "", False)
+    inserted: list[str] = []
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_: {"text": " продолжение."})
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", inserted.append)
+
+    transcriber.transcribe(make_audio(), "ru")
+
+    ending = "" if remove_period else "."
+    assert before + inserted[0] == "Вот, например, продолжение" + ending
+    assert transcriber.history[0] == inserted[0]
+
+
+def test_comma_continuation_keeps_independent_setting(app_module, monkeypatch):
+    """При выключенном учёте поля продолжение сохраняет обычную заглавную букву."""
+    transcriber = make_transcriber(app_module)
+    transcriber._text_input_context_reader = lambda: TextInputContext("Вот, например,", "", False)
+    inserted: list[str] = []
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_: {"text": "продолжение."})
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", inserted.append)
+    transcriber.transcribe(make_audio(), "ru")
+    assert inserted == ["Продолжение"]
+
+
+@pytest.mark.parametrize("context", [None, TextInputContext("", "", False),
+    TextInputContext("Первая", " фраза", False), TextInputContext("Первая", "", True)])
+def test_field_context_overrides_old_chain_state(app_module, monkeypatch, context):
+    """Нет контекста, пустое поле, выделение и курсор в середине не получают чужую точку."""
+    transcriber = make_transcriber(app_module)
+    transcriber.restore_trailing_period_on_next_dictation_enabled = True
+    transcriber._remember_period_prefix_for_next_dictation(established=False)
+    transcriber._text_input_context_reader = lambda: context
+    inserted: list[str] = []
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_: {"text": "новая фраза."})
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", inserted.append)
+    transcriber.transcribe(make_audio(), "ru")
+    assert inserted == ["Новая фраза"]
+
+
+def test_context_read_failure_preserves_dictation(app_module, monkeypatch):
+    """Сбой чтения поля не мешает вставке и не восстанавливает старую цепочку."""
+    transcriber = make_transcriber(app_module)
+    transcriber.restore_trailing_period_on_next_dictation_enabled = True
+    transcriber._remember_period_prefix_for_next_dictation(established=False)
+
+    def unavailable():
+        raise RuntimeError("Недоступно")
+
+    transcriber._text_input_context_reader = unavailable
+    assert transcriber._apply_pending_period_prefix("Новая фраза") == "Новая фраза"
+
+
+def test_disabled_context_option_does_not_read_field(app_module):
+    """Выключенное правило не читает содержимое чужого приложения."""
+    transcriber = make_transcriber(app_module)
+
+    def unexpected_read():
+        pytest.fail("Контекст не должен читаться")
+
+    transcriber._text_input_context_reader = unexpected_read
+    assert transcriber._apply_pending_period_prefix("Фраза") == "Фраза"
 
 
 def test_openai_whisper_diagnostics_identifies_transformers_backend(app_module):

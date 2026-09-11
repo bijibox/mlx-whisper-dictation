@@ -174,7 +174,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
             callback=self.toggle_remove_trailing_period_for_single_sentence,
         )
         self.restore_trailing_period_on_next_dictation_item = rumps.MenuItem(
-            ("После снятой точки связывать следующие диктовки в цепочку предложений"),
+            "Связывать предложения с учётом текста в поле",
             callback=self.toggle_restore_trailing_period_on_next_dictation,
         )
         self.postprocessing_menu.add(self.remove_repeated_transcript_item)

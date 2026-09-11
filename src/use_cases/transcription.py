@@ -22,10 +22,12 @@ from ..domain.transcription import (
     CapitalizeFirstLetterRule,
     RemoveRepeatedTranscriptRule,
     RemoveTrailingPeriodForSingleSentenceRule,
+    TextInputContext,
     TranscriptionPostprocessingRule,
     TranscriptionPostprocessor,
     build_audio_diagnostics,
     extract_transcription_token_count,
+    format_dictation_for_context,
     normalize_history_record,
     should_reject_hallucination,
 )
@@ -255,6 +257,7 @@ class TranscriptionUseCases:
         warn_missing_accessibility_permission: Callable[[], None] | None = None,
         warn_missing_input_monitoring_permission: Callable[[], None] | None = None,
         frontmost_application_info: Callable[[], dict[str, str | int] | None] | None = None,
+        text_input_context_reader: Callable[[], TextInputContext | None] | None = None,
     ) -> None:
         """Создаёт use case распознавания и вставки.
 
@@ -280,6 +283,7 @@ class TranscriptionUseCases:
             warn_missing_accessibility_permission: Необязательное предупреждение о недостающем Accessibility.
             warn_missing_input_monitoring_permission: Необязательное предупреждение о недостающем Input Monitoring.
             frontmost_application_info: Необязательное чтение текущего активного приложения.
+            text_input_context_reader: Необязательное чтение текста и курсора текущего поля.
         """
         self.settings_store = settings_store or _InMemorySettingsStore()
         self.diagnostics_store = diagnostics_store or _DisabledDiagnosticsStore()
@@ -306,6 +310,7 @@ class TranscriptionUseCases:
             warn_missing_input_monitoring_permission or _noop_permission_warning
         )
         self._frontmost_application_info_reader = frontmost_application_info
+        self._text_input_context_reader = text_input_context_reader
         self.model_name = model_name
         self.preferences = preferences or TranscriberPreferences.from_store(self.settings_store)
         self._sync_diagnostics_cleanup_setting()
@@ -599,11 +604,18 @@ class TranscriptionUseCases:
         return f"{text}."
 
     def _apply_pending_period_prefix(self, text: str) -> str:
-        """Форматирует продолжение цепочки предложений между диктовками."""
+        """Форматирует дополнение поля; старый runtime без AX-hook использует цепочку."""
         if not text:
             return text
         if not self.restore_trailing_period_on_next_dictation_enabled:
             return text
+        if self._text_input_context_reader is not None:
+            try:
+                context = self._text_input_context_reader()
+            except Exception:
+                LOGGER.debug("Контекст поля ввода недоступен; используется обычная вставка")
+                return text
+            return format_dictation_for_context(text, context) if context is not None else text
         if not self._pending_period_prefix_for_next_dictation:
             return text
         prefix = " " if self._sentence_chain_established else ". "
@@ -974,14 +986,6 @@ class TranscriptionUseCases:
             LOGGER.warning("👻 Отброшен вероятный галлюцинаторный результат: %r", text)
             return
 
-        pending_period_prefix_was_active = self._pending_period_prefix_for_next_dictation
-        output_text = self._apply_pending_period_prefix(text)
-
-        # Сохраняем текст в историю независимо от метода вставки
-        if repetition_was_removed:
-            self.add_to_history(original_text)
-        self.add_to_history(output_text)
-
         # Проверяем разрешения macOS, необходимые для всех методов автовставки
         if not self._is_accessibility_trusted():
             LOGGER.warning("🔐 Перед вставкой нет доступа к Accessibility, повторно запрашиваю разрешение")
@@ -992,6 +996,14 @@ class TranscriptionUseCases:
             LOGGER.warning("🔐 Перед вставкой нет доступа к Input Monitoring, повторно запрашиваю разрешение")
             self._request_input_monitoring_permission()
             time.sleep(0.2)
+
+        pending_period_prefix_was_active = self._pending_period_prefix_for_next_dictation
+        output_text = self._apply_pending_period_prefix(text)
+
+        # Сохраняем только диктовку; прочитанный текст поля в историю не попадает.
+        if repetition_was_removed:
+            self.add_to_history(original_text)
+        self.add_to_history(output_text)
 
         if not self._is_accessibility_trusted():
             self._reset_pending_period_prefix_for_next_dictation()

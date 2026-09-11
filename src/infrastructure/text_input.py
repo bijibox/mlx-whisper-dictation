@@ -11,11 +11,80 @@ import AppKit
 import Quartz
 
 from ..domain.constants import Config
+from ..domain.transcription import TextInputContext
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 LOGGER = logging.getLogger(__name__)
+
+_MAX_CONTEXT_CHARACTERS = 100_000
+
+
+def read_text_input_context() -> TextInputContext | None:
+    """Читает текст и выделение активного поля через AX, не меняя поле и буфер.
+
+    Защищённые, слишком большие и неподдерживаемые поля пропускаются.
+    Диапазоны AX измеряются в кодовых единицах UTF-16, включая пары для emoji.
+    """
+    try:
+        hi = importlib.import_module("HIServices")
+
+        def unavailable(reason: str) -> TextInputContext | None:
+            LOGGER.info("Контекстная пунктуация пропущена: %s", reason)
+            return None
+
+        if not hi.AXIsProcessTrusted():
+            return unavailable("нет разрешения Accessibility")
+        system_wide = hi.AXUIElementCreateSystemWide()
+        hi.AXUIElementSetMessagingTimeout(system_wide, 0.15)
+
+        def attribute(element: Any, name: str) -> Any:
+            err, value = hi.AXUIElementCopyAttributeValue(element, name, None)
+            return value if err == 0 else None
+
+        workspace = AppKit.NSWorkspace.sharedWorkspace()
+        frontmost = workspace.frontmostApplication()
+        pid = frontmost.processIdentifier() if frontmost is not None else None
+        focus_source = hi.AXUIElementCreateApplication(pid) if pid is not None else system_wide
+        hi.AXUIElementSetMessagingTimeout(focus_source, 0.15)
+        focused = attribute(focus_source, "AXFocusedUIElement")
+        if focused is None:
+            focus_source = system_wide
+            focused = attribute(focus_source, "AXFocusedUIElement")
+        if focused is None:
+            return unavailable("приложение не предоставило сфокусированное поле")
+        hi.AXUIElementSetMessagingTimeout(focused, 0.15)
+        if attribute(focused, "AXRole") not in {"AXTextField", "AXTextArea", "AXComboBox"}:
+            return unavailable("сфокусирован неподдерживаемый элемент")
+        if attribute(focused, "AXSubrole") == "AXSecureTextField":
+            return unavailable("защищённое поле")
+        value = attribute(focused, "AXValue")
+        if not isinstance(value, str) or len(value) > _MAX_CONTEXT_CHARACTERS:
+            return unavailable("текст недоступен или превышает лимит размера")
+        selection = attribute(focused, "AXSelectedTextRange")
+        if selection is None:
+            return unavailable("приложение не предоставило диапазон выделения")
+        ok, selected_range = hi.AXValueGetValue(selection, hi.kAXValueCFRangeType, None)
+        if not ok or selected_range is None:
+            return unavailable("не удалось декодировать диапазон выделения")
+        # PyObjC возвращает CFRange как пару чисел, а не объект с атрибутами.
+        start, length = (int(part) for part in selected_range)
+        encoded = value.encode("utf-16-le")
+        if start < 0 or length < 0 or (start + length) * 2 > len(encoded):
+            return unavailable("диапазон выделения выходит за границы текста")
+        before = encoded[: start * 2].decode("utf-16-le")
+        after = encoded[(start + length) * 2 :].decode("utf-16-le")
+        current_app = workspace.frontmostApplication()
+        current_pid = current_app.processIdentifier() if current_app is not None else None
+        if current_pid != pid or attribute(focus_source, "AXFocusedUIElement") != focused:
+            return unavailable("фокус изменился во время чтения")
+        LOGGER.info("Контекст поля прочитан: до=%s, после=%s, выделение=%s", len(before), len(after), length > 0)
+        return TextInputContext(before, after, length > 0)
+    except Exception:
+        # Содержимое поля и исключения AX могут содержать чужой текст: не пишем их в лог.
+        LOGGER.info("Контекстная пунктуация пропущена: ошибка чтения AX")
+        return None
 
 
 def read_clipboard() -> str | None:

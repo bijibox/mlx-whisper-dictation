@@ -677,6 +677,7 @@ class TestStatusBarInit:
         app, *_ = make_app(languages=["ru"])
 
         assert app.postprocessing_menu.title == "✨ Постобработка текста"
+        assert app.restore_trailing_period_on_next_dictation_item.title == "Связывать предложения с учётом текста в поле"
         assert app.postprocessing_menu[app.capitalize_first_letter_item.title].title == app.capitalize_first_letter_item.title
         assert (
             app.postprocessing_menu[app.remove_trailing_period_for_single_sentence_item.title].title

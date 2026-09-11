@@ -5,8 +5,43 @@ from src.domain.transcription import (
     CapitalizeFirstLetterRule,
     RemoveRepeatedTranscriptRule,
     RemoveTrailingPeriodForSingleSentenceRule,
+    TextInputContext,
     TranscriptionPostprocessor,
+    format_dictation_for_context,
 )
+
+
+@pytest.mark.parametrize(("before", "text", "expected"), [
+    ("", "Первая фраза", "Первая фраза"),
+    ("   ", "Первая фраза", "Первая фраза"),
+    ("Первая фраза", "Вторая фраза", ". Вторая фраза."),
+    ("Первая фраза.", "Вторая фраза", " Вторая фраза."),
+    ("Первая фраза! ", "Вторая фраза?", "Вторая фраза?"),
+    ("Первая фраза…", "Вторая фраза", " Вторая фраза."),
+    ("«Первая фраза!»", "Вторая фраза", " Вторая фраза."),
+    ("Первая фраза", "«Вторая фраза»", ". «Вторая фраза»."),
+    ("Первая фраза\n", "Вторая фраза", "Вторая фраза"),
+    ("Первая фраза\n  ", "Вторая фраза", "Вторая фраза"),
+    ("Продолжение ", "Фразы", "Фразы"),
+    ("Например,", "Продолжение", " продолжение"),
+    ("Вот, например,", " продолжение.", " продолжение."),
+    ("Вот, например, ", "Продолжение", "продолжение"),
+    ("Вот, например,\t", "  Продолжение", "продолжение"),
+    ("Вот, например,", "«Продолжение»", " «продолжение»"),
+    ("Вот, например,", "Я согласен", " я согласен"),
+    ("Вот, например,", "API доступен", " API доступен"),
+    ("Вот, например,", "OpenAI работает", " OpenAI работает"),
+    ("Вот, например,", "Qwen3 работает", " Qwen3 работает"),
+    ("Вот, например,", "123", " 123"),
+    ("Вот, например,", "Продолжение с API. Следующая фраза.", " продолжение с API. Следующая фраза."),
+    ("Вот, например,\n", "Продолжение", "Продолжение"),
+    ("Список:", "Продолжение", " Продолжение"),
+    ("(", "Продолжение", "Продолжение"),
+    ("Первая фраза", "", ""),
+])
+def test_contextual_sentence_punctuation(before, text, expected):
+    """Дополнение поля учитывает готовые знаки, абзацы и незавершённые фрагменты."""
+    assert format_dictation_for_context(text, TextInputContext(before, "", False)) == expected
 
 
 @pytest.mark.parametrize("phrase", ["И сделай коммит", "А модель сколько памяти занимает?", "Это важное уточнение."])
@@ -17,9 +52,15 @@ def test_remove_repeated_transcript(phrase, copies, separator):
     assert RemoveRepeatedTranscriptRule().apply(separator.join([phrase] * copies)) == phrase
 
 
+@pytest.mark.parametrize("phrase", ["Второе предложение.", "Как дела?", "Привет всем!", "«Второе предложение.»"])
+def test_remove_repeated_two_word_sentence(phrase):
+    """Два слова с завершающим знаком тоже составляют повторённое предложение ASR."""
+    assert RemoveRepeatedTranscriptRule().apply(f"{phrase} {phrase}") == phrase
+
+
 @pytest.mark.parametrize("text", [
     "", "Да, да", "Очень очень важно", "Да да да да да да",
-    "Да нет Да нет Да нет", "И — ! И — !", "И сделай коммит",
+    "Да нет Да нет Да нет", "Да. Да.", "Да! Да!", "И — ! И — !", "И сделай коммит",
     "И сделай коммит И сделай пуш", "И сделай коммит И сделай коммит потом",
 ])
 def test_repetition_rule_preserves_short_and_partial_repeats(text):
@@ -39,6 +80,12 @@ def test_capitalize_first_letter_keeps_text_without_letters() -> None:
     rule = CapitalizeFirstLetterRule()
 
     assert rule.apply(" 123...") == " 123..."
+
+
+def test_capitalize_first_letter_does_not_lowercase_rest() -> None:
+    """Правило заглавной буквы не является приведением всего текста к sentence case."""
+    assert CapitalizeFirstLetterRule().apply("ДЕЛАЮ ПРОВЕРКУ") == "ДЕЛАЮ ПРОВЕРКУ"
+    assert CapitalizeFirstLetterRule().apply("проверяю OpenAI и API") == "Проверяю OpenAI и API"
 
 
 def test_remove_trailing_period_for_single_sentence_basic_case() -> None:

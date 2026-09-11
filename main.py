@@ -102,6 +102,7 @@ from src.infrastructure.text_input import (
     copy_to_clipboard,
     insert_text_via_ax,
     read_clipboard,
+    read_text_input_context,
     send_cmd_v,
     type_text_via_cgevent,
 )
@@ -300,6 +301,7 @@ def main() -> None:
         warn_missing_accessibility_permission=warn_missing_accessibility_permission,
         warn_missing_input_monitoring_permission=warn_missing_input_monitoring_permission,
         frontmost_application_info=frontmost_application_info,
+        text_input_context_reader=read_text_input_context,
     )
     recorder = Recorder()
     llm_processor = LLMProcessor(

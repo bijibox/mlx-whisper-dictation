@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .constants import Config
@@ -61,9 +61,10 @@ class TranscriptionPostprocessingRule:
 
 @dataclass(frozen=True, slots=True)
 class RemoveRepeatedTranscriptRule(TranscriptionPostprocessingRule):
-    """Оставляет одну копию полностью повторённой фразы из трёх и более слов."""
+    """Убирает полный повтор фразы от трёх слов или предложения от двух слов."""
 
     _min_words: int = 3
+    _min_sentence_words: int = 2
 
     def apply(self, text: str) -> str:
         """Сворачивает точный повтор всего текста; короткие и частичные повторы сохраняет."""
@@ -74,8 +75,12 @@ class RemoveRepeatedTranscriptRule(TranscriptionPostprocessingRule):
                 continue
             block = values[:size]
             if all(value == block[index % size] for index, value in enumerate(values)):
-                # Проверяем кратчайший блок: «да да да да да да» не является фразой из трёх слов.
-                if sum(bool(re.search(r"\w", token)) for token in block) < self._min_words:
+                # Короткое предложение со знаком тоже бывает дублем ASR: «Второе предложение.».
+                word_count = sum(bool(re.search(r"\w", token)) for token in block)
+                complete_sentence = " ".join(block).rstrip('\"\')]}»').endswith((".", "!", "?", "…"))
+                minimum = self._min_sentence_words if complete_sentence else self._min_words
+                # Однословные повторы вроде «да да» сохраняются.
+                if word_count < minimum:
                     return text
                 return text[: tokens[size - 1].end()].rstrip()
         return text
@@ -139,6 +144,60 @@ class TranscriptionPostprocessor:
         for rule in self.rules:
             processed_text = rule.apply(processed_text)
         return processed_text
+
+
+@dataclass(frozen=True, slots=True)
+class TextInputContext:
+    """Снимок текста вокруг выделения; содержимое поля не выводится в repr."""
+
+    before: str = field(repr=False)
+    after: str = field(repr=False)
+    has_selection: bool
+
+
+def _lowercase_continuation_start(text: str) -> str:
+    """Делает начальную букву строчной, сохраняя слова с капсом, смешанным регистром и цифрами."""
+    match = re.search(r"[^\W\d_]\w*", text)
+    if match is None:
+        return text
+    word = match.group()
+    if len(word) > 1 and (word.isupper() or any(character.isupper() or character.isdigit() for character in word[1:])):
+        return text
+    return text[: match.start()] + word[0].lower() + text[match.start() + 1 :]
+
+
+def format_dictation_for_context(text: str, context: TextInputContext) -> str:
+    """Связывает предложения при дописывании в конец текущего поля.
+
+    Чужой текст не изменяется. Выделение, середина поля, начало абзаца
+    и незавершённый фрагмент с пробелом не получают автоматическую точку.
+    После запятой продолжение начинается со строчной буквы.
+    """
+    if not text or context.has_selection or context.after:
+        return text
+    before = context.before
+    paragraph = before.replace("\r", "\n").rsplit("\n", 1)[-1]
+    if not paragraph.strip():
+        return text
+    last = paragraph.rstrip().rstrip('\"\')]}»')
+    terminal = last.endswith((".", "!", "?", "…"))
+    if terminal:
+        prefix = "" if before[-1].isspace() else " "
+    elif last.endswith(","):
+        prefix = "" if before[-1].isspace() else " "
+        return prefix + _lowercase_continuation_start(text.lstrip())
+    elif before[-1].isspace():
+        return text
+    elif last.endswith((";", ":", "—", "–", "-")):
+        return " " + text
+    elif before[-1].isalnum() or before[-1] in '\"\')]}»':
+        prefix = ". "
+    else:
+        return text
+
+    ending = text.rstrip().rstrip('\"\')]}»')
+    suffix = "" if ending.endswith((".", "!", "?", "…")) else "."
+    return prefix + text.rstrip() + suffix
 
 
 def build_audio_diagnostics(
