@@ -198,13 +198,33 @@ class Config:
         }
     )
     DEFAULT_LLM_PROMPT_NAME = "Универсальный помощник"
+    # Подтверждённый пользователем шаблон: отбрасывается при любой громкости.
+    BLOCKED_HALLUCINATIONS: ClassVar[set[str]] = {
+        "follow me on social media to get notifications of all my latest updates thank you",
+    }
+    # Целые фразы отбрасываются только на тихом аудио. Источники: README, «Фильтр галлюцинаций».
     KNOWN_HALLUCINATIONS: ClassVar[set[str]] = {
         "thank you",
-        "thank you.",
         "продолжение следует",
-        "продолжение следует...",
         "спасибо за внимание",
         "спасибо за просмотр",
+        # Исследование на Whisper large-v3: arxiv.org/abs/2501.11378, таблица III и раздел III.
+        "thanks for watching",
+        "thank you for watching",
+        "subtitles by the amara org community",
+        "subtitles by steamteamextra",
+        "hello everyone welcome to my channel",
+        "transcript emily beynon",
+        # Датасет sachaarbonel/whisper-hallucinations, версия Whisper не указана.
+        "подписывайтесь на мой канал",
+        "thank you for watching please subscribe",
+        "thanks for watching please subscribe",
+        "satsang with mooji",
+        # Примеры сообщества Whisper: github.com/openai/whisper/discussions/679.
+        "thank you very much for watching",
+        "thank you for your watching",
+        "i'll see you on the next video",
+        "see you in the next video",
     }
 
     @staticmethod

@@ -610,22 +610,90 @@ def test_transcribe_to_text_accumulates_qwen_total_tokens(app_module, monkeypatc
     assert transcriber.total_tokens == 14
 
 
-def test_transcribe_to_text_filters_hallucination(app_module, monkeypatch):
-    """transcribe_to_text должен отбрасывать галлюцинаторные результаты."""
+@pytest.mark.parametrize("entrypoint", ["transcribe", "transcribe_to_text"])
+@pytest.mark.parametrize("remove_repetitions", [False, True])
+@pytest.mark.parametrize(
+    ("text", "amplitude"),
+    [
+        ("Thank you.", 0.0001),
+        ("Thank you. THANK YOU!", 0.0001),
+        ("Спасибо за просмотр! 👍", 0.0001),
+        ("Подписывайтесь на мой канал! Подписывайтесь на мой канал!", 0.0001),
+        ("Subtitles by the Amara.org community.", 0.0001),
+        ("✔️ Follow me on social media to get notifications of all my latest updates. Thank you! 😉👍", 0.1),
+        ("Follow me on social media to get notifications of all my latest updates. Thank you.", 0.0001),
+        (
+            "Follow me on social media to get notifications of all my latest updates. Thank you! " * 2,
+            0.1,
+        ),
+    ],
+)
+def test_transcription_filters_hallucinations_before_any_output(
+    app_module, monkeypatch, entrypoint, remove_repetitions, text, amplitude
+):
+    """Оба сценария отбрасывают шаблон до истории, вставки и буфера, сохраняя учёт токенов."""
     transcriber = make_transcriber(app_module)
+    transcriber.remove_repeated_transcript_enabled = remove_repetitions
+    transcriber.total_tokens = 10
+
+    def unexpected_output(*_args):
+        pytest.fail("Отфильтрованный текст дошёл до истории, разрешений или вставки")
 
     monkeypatch.setattr(
         transcriber,
         "_run_transcription",
-        lambda *_args: {"text": "Thank you."},
+        lambda *_args: {"text": text, "total_tokens": 3},
     )
-    monkeypatch.setattr(transcriber.settings_store, "save_int", lambda *_args: None)
-    monkeypatch.setattr(transcriber, "_notify_user", lambda *args: None)
+    for method in (
+        "add_to_history",
+        "_is_accessibility_trusted",
+        "_type_text_via_cgevent",
+        "_insert_text_via_ax",
+        "_paste_via_clipboard",
+        "_copy_to_clipboard",
+    ):
+        monkeypatch.setattr(transcriber, method, unexpected_output)
 
-    # Тихое аудио + галлюцинация = None
-    result = transcriber.transcribe_to_text(make_audio(amplitude=0.0001), "ru")
+    result = getattr(transcriber, entrypoint)(make_audio(amplitude=amplitude), "ru")
 
     assert result is None
+    assert transcriber.total_tokens == 13
+
+
+@pytest.mark.parametrize("entrypoint", ["transcribe", "transcribe_to_text"])
+@pytest.mark.parametrize(
+    ("text", "amplitude", "expected"),
+    [
+        ("Thank you.", 0.01, "Thank you"),
+        ("Спасибо за просмотр.", 0.01, "Спасибо за просмотр"),
+        ("Thank you for your help.", 0.0001, "Thank you for your help"),
+        ("Напиши в конце: спасибо за просмотр.", 0.0001, "Напиши в конце: спасибо за просмотр"),
+        ("Обычный текст.", 0.0001, "Обычный текст"),
+        (
+            "Цитата: Follow me on social media to get notifications of all my latest updates. Thank you!",
+            0.0001,
+            "Цитата: Follow me on social media to get notifications of all my latest updates. Thank you!",
+        ),
+    ],
+)
+def test_transcription_keeps_legitimate_speech(app_module, monkeypatch, entrypoint, text, amplitude, expected):
+    """Обычная речь и цитаты сохраняются; короткие благодарности фильтруются только на тихом аудио."""
+    transcriber = make_transcriber(app_module)
+    inserted: list[str] = []
+    history: list[str] = []
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": text})
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", inserted.append)
+    monkeypatch.setattr(transcriber, "add_to_history", history.append)
+
+    result = getattr(transcriber, entrypoint)(make_audio(amplitude=amplitude), "ru")
+
+    if entrypoint == "transcribe":
+        assert inserted == [expected]
+        assert history == [expected]
+    else:
+        assert result == expected
+        assert inserted == []
+        assert history == []
 
 
 def test_transcribe_clipboard_not_touched_when_disabled(app_module, monkeypatch):

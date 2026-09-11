@@ -26,8 +26,8 @@ from ..domain.transcription import (
     TranscriptionPostprocessor,
     build_audio_diagnostics,
     extract_transcription_token_count,
-    looks_like_hallucination,
     normalize_history_record,
+    should_reject_hallucination,
 )
 from ..domain.types import PreprocessedAudio, RecordedAudio, TranscriberPreferences
 
@@ -970,8 +970,9 @@ class TranscriptionUseCases:
             )
             return
 
-        if looks_like_hallucination(text) and rms_energy < Config.HALLUCINATION_RMS_THRESHOLD:
+        if should_reject_hallucination(text, rms_energy):
             LOGGER.warning("👻 Отброшен вероятный галлюцинаторный результат: %r", text)
+            return
 
         pending_period_prefix_was_active = self._pending_period_prefix_for_next_dictation
         output_text = self._apply_pending_period_prefix(text)
@@ -1120,7 +1121,7 @@ class TranscriptionUseCases:
             self._notify_user("MLX Whisper Dictation", "Речь не распознана. Попробуйте ещё раз.")
             return None
 
-        if looks_like_hallucination(text) and rms_energy < Config.HALLUCINATION_RMS_THRESHOLD:
+        if should_reject_hallucination(text, rms_energy):
             LOGGER.warning("👻 Отброшен галлюцинаторный результат: %r", text)
             return None
 

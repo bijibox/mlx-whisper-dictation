@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -16,8 +17,38 @@ if TYPE_CHECKING:
 
 
 def looks_like_hallucination(text: str) -> bool:
-    """Проверяет, похож ли результат на типичную галлюцинацию Whisper."""
-    return text.strip().lower() in Config.KNOWN_HALLUCINATIONS
+    """Распознаёт целый шаблон или его повторы, не вырезая фразы из обычной речи."""
+    return _matches_hallucination(text, Config.BLOCKED_HALLUCINATIONS | Config.KNOWN_HALLUCINATIONS)
+
+
+def should_reject_hallucination(text: str, rms_energy: float) -> bool:
+    """Безусловно отбрасывает подтверждённый шаблон, остальные — только на тихом аудио."""
+    return _matches_hallucination(text, Config.BLOCKED_HALLUCINATIONS) or (
+        rms_energy < Config.HALLUCINATION_RMS_THRESHOLD
+        and _matches_hallucination(text, Config.KNOWN_HALLUCINATIONS)
+    )
+
+
+def _hallucination_words(text: str) -> list[str]:
+    """Нормализует Unicode, регистр, пунктуацию, эмодзи и пробельные разделители."""
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return re.sub(r"[\W_]+", " ", normalized).split()
+
+
+def _matches_hallucination(text: str, phrases: set[str]) -> bool:
+    """Сравнивает весь результат с одной фразой, включая её многократный повтор."""
+    words = _hallucination_words(text)
+    if not words:
+        return False
+    for phrase in phrases:
+        pattern = _hallucination_words(phrase)
+        if (
+            pattern
+            and len(words) % len(pattern) == 0
+            and all(word == pattern[index % len(pattern)] for index, word in enumerate(words))
+        ):
+            return True
+    return False
 
 
 class TranscriptionPostprocessingRule:
