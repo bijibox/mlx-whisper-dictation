@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 from ..domain.constants import Config
 from ..domain.transcription import (
     CapitalizeFirstLetterRule,
+    RemoveRepeatedTranscriptRule,
     RemoveTrailingPeriodForSingleSentenceRule,
     TranscriptionPostprocessingRule,
     TranscriptionPostprocessor,
@@ -344,6 +345,15 @@ class TranscriptionUseCases:
     @paste_clipboard_enabled.setter
     def paste_clipboard_enabled(self, enabled: object) -> None:
         self.preferences = self.preferences.with_paste_clipboard_enabled(enabled)
+
+    @property
+    def remove_repeated_transcript_enabled(self) -> bool:
+        """Возвращает флаг удаления полных повторов ASR."""
+        return self.preferences.remove_repeated_transcript_enabled
+
+    @remove_repeated_transcript_enabled.setter
+    def remove_repeated_transcript_enabled(self, enabled: object) -> None:
+        self.preferences = self.preferences.with_remove_repeated_transcript_enabled(enabled)
 
     @property
     def capitalize_first_letter_enabled(self) -> bool:
@@ -830,6 +840,15 @@ class TranscriptionUseCases:
             return save_recording_artifacts(stem, raw_audio, preprocessed_audio, diagnostics)
         return self.diagnostics_store.save_audio_recording(stem, preprocessed_audio.audio, diagnostics)
 
+    def _remove_transcript_repetition(self, text: str) -> str:
+        """Сокращает полный повтор до форматирования и вычисления автоточки."""
+        if not self.remove_repeated_transcript_enabled:
+            return text
+        reduced = RemoveRepeatedTranscriptRule().apply(text)
+        if reduced != text:
+            LOGGER.info("✨ Сокращён полный повтор ASR: длина=%s → %s", len(text), len(reduced))
+        return reduced
+
     def _build_text_postprocessor(self) -> TranscriptionPostprocessor:
         """Собирает цепочку включённых правил постобработки распознанного текста."""
         rules: list[TranscriptionPostprocessingRule] = []
@@ -935,6 +954,9 @@ class TranscriptionUseCases:
                 text = str(result.get("text", "")).strip()
                 LOGGER.info("🧠 Повторный проход завершен, длина текста=%s, текст=%r", len(text), text[:120])
 
+        original_text = text
+        text = self._remove_transcript_repetition(text)
+        repetition_was_removed = text != original_text
         trailing_period_was_removed = self._trailing_period_was_removed(text)
         text = self._postprocess_transcribed_text(text)
         self.diagnostics_store.save_transcription_artifacts(stem, diagnostics, result=result, text=text)
@@ -955,6 +977,8 @@ class TranscriptionUseCases:
         output_text = self._apply_pending_period_prefix(text)
 
         # Сохраняем текст в историю независимо от метода вставки
+        if repetition_was_removed:
+            self.add_to_history(original_text)
         self.add_to_history(output_text)
 
         # Проверяем разрешения macOS, необходимые для всех методов автовставки
@@ -1084,7 +1108,9 @@ class TranscriptionUseCases:
             self._notify_user("MLX Whisper Dictation", "Ошибка распознавания. Смотрите stderr.log.")
             return None
 
-        text = str(result.get("text", "")).strip()
+        original_text = str(result.get("text", "")).strip()
+        text = self._remove_transcript_repetition(original_text)
+        repetition_was_removed = text != original_text
         text = self._postprocess_transcribed_text(text)
         LOGGER.info("🧠 Транскрипция завершена: длина=%d, текст=%r", len(text), text[:120])
         self.add_token_usage(extract_transcription_token_count(result))
@@ -1098,4 +1124,6 @@ class TranscriptionUseCases:
             LOGGER.warning("👻 Отброшен галлюцинаторный результат: %r", text)
             return None
 
+        if repetition_was_removed:
+            self.add_to_history(original_text)
         return text

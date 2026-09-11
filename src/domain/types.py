@@ -530,6 +530,7 @@ class TranscriberPreferences:
     total_tokens: int
 
     asr_dictionary: str = ""
+    remove_repeated_transcript_enabled: bool = True
 
     @classmethod
     def from_store(cls, settings_store: SettingsStoreProtocol) -> TranscriberPreferences:
@@ -559,6 +560,9 @@ class TranscriberPreferences:
             private_mode_enabled=settings_store.load_bool(Config.DEFAULTS_KEY_PRIVATE_MODE, fallback=False),
             total_tokens=max(settings_store.load_int(Config.DEFAULTS_KEY_TOTAL_TOKENS, fallback=0), 0),
             asr_dictionary=settings_store.load_str(Config.DEFAULTS_KEY_ASR_DICTIONARY, fallback="") or "",
+            remove_repeated_transcript_enabled=settings_store.load_bool(
+                Config.DEFAULTS_KEY_REMOVE_REPEATED_TRANSCRIPT, fallback=True,
+            ),
         )
 
     def with_private_mode(self, enabled: object) -> TranscriberPreferences:
@@ -582,6 +586,13 @@ class TranscriberPreferences:
         return replace(
             self,
             capitalize_first_letter_enabled=_coerce_bool(enabled, fallback=self.capitalize_first_letter_enabled),
+        )
+
+    def with_remove_repeated_transcript_enabled(self, enabled: object) -> TranscriberPreferences:
+        """Возвращает настройки с обновлённым обходом повторов ASR."""
+        return replace(
+            self,
+            remove_repeated_transcript_enabled=_coerce_bool(enabled, fallback=self.remove_repeated_transcript_enabled),
         )
 
     def with_remove_trailing_period_for_single_sentence_enabled(self, enabled: object) -> TranscriberPreferences:
@@ -831,3 +842,4 @@ class AppSnapshot:
     llm_model_name: str
     llm_model_options: list[str]
     model_load_status: str = ""
+    remove_repeated_transcript_enabled: bool = True

@@ -161,6 +161,10 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         self.audio_menu.add(self.voice_isolation_hint_item)
 
         self.postprocessing_menu = rumps.MenuItem("✨ Постобработка текста")
+        self.remove_repeated_transcript_item = rumps.MenuItem(
+            "Убирать точные повторы фразы (оригинал в истории)",
+            callback=self.toggle_remove_repeated_transcript,
+        )
         self.capitalize_first_letter_item = rumps.MenuItem(
             "Первая буква с заглавной",
             callback=self.toggle_capitalize_first_letter,
@@ -173,6 +177,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
             ("После снятой точки связывать следующие диктовки в цепочку предложений"),
             callback=self.toggle_restore_trailing_period_on_next_dictation,
         )
+        self.postprocessing_menu.add(self.remove_repeated_transcript_item)
         self.postprocessing_menu.add(self.capitalize_first_letter_item)
         self.postprocessing_menu.add(self.remove_trailing_period_for_single_sentence_item)
         self.postprocessing_menu.add(self.restore_trailing_period_on_next_dictation_item)
@@ -998,6 +1003,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         self.paste_ax_item.state = int(snapshot.paste_ax_enabled)
         self.paste_clipboard_item.state = int(snapshot.paste_clipboard_enabled)
         self.capitalize_first_letter_item.state = int(snapshot.capitalize_first_letter_enabled)
+        self.remove_repeated_transcript_item.state = int(snapshot.remove_repeated_transcript_enabled)
         self.remove_trailing_period_for_single_sentence_item.state = int(snapshot.remove_trailing_period_for_single_sentence_enabled)
         self.restore_trailing_period_on_next_dictation_item.state = int(snapshot.restore_trailing_period_on_next_dictation_enabled)
         self.llm_download_item.title = snapshot.llm_download_title
@@ -1278,6 +1284,10 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
     def toggle_reader_preprocess(self, _sender: rumps.MenuItem) -> None:
         """Переключает LLM-предобработку reader."""
         self.app.toggle_reader_preprocess()
+
+    def toggle_remove_repeated_transcript(self, _sender: rumps.MenuItem) -> None:
+        """Включает или выключает обход полных повторов ASR."""
+        self.app.toggle_remove_repeated_transcript()
 
     def toggle_capitalize_first_letter(self, _sender: rumps.MenuItem) -> None:
         """Переключает правило заглавной буквы после распознавания."""

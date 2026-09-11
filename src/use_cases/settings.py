@@ -268,6 +268,16 @@ class SettingsUseCases:
         )
         self.publish_snapshot()
 
+    def toggle_remove_repeated_transcript(self) -> None:
+        """Переключает обход полных повторов ASR и сохраняет выбор пользователя."""
+        self.transcriber.remove_repeated_transcript_enabled = not getattr(
+            self.transcriber, "remove_repeated_transcript_enabled", True,
+        )
+        self.settings_store.save_bool(
+            Config.DEFAULTS_KEY_REMOVE_REPEATED_TRANSCRIPT, self.transcriber.remove_repeated_transcript_enabled,
+        )
+        self.publish_snapshot()
+
     def toggle_capitalize_first_letter(self) -> None:
         """Переключает правило заглавной буквы после распознавания."""
         self.transcriber.capitalize_first_letter_enabled = not getattr(

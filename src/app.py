@@ -1117,6 +1117,7 @@ class DictationApp:
             paste_ax_enabled=bool(getattr(self.transcriber, "paste_ax_enabled", False)),
             paste_clipboard_enabled=bool(getattr(self.transcriber, "paste_clipboard_enabled", False)),
             capitalize_first_letter_enabled=bool(getattr(self.transcriber, "capitalize_first_letter_enabled", True)),
+            remove_repeated_transcript_enabled=bool(getattr(self.transcriber, "remove_repeated_transcript_enabled", True)),
             remove_trailing_period_for_single_sentence_enabled=bool(
                 getattr(self.transcriber, "remove_trailing_period_for_single_sentence_enabled", True)
             ),
@@ -1446,6 +1447,10 @@ class DictationApp:
     def toggle_llm_clipboard(self) -> None:
         """Переключает использование буфера обмена для LLM."""
         self.settings_use_cases.toggle_llm_clipboard()
+
+    def toggle_remove_repeated_transcript(self) -> None:
+        """Переключает удаление полных повторов ASR."""
+        self.settings_use_cases.toggle_remove_repeated_transcript()
 
     def toggle_capitalize_first_letter(self) -> None:
         """Переключает правило заглавной буквы после распознавания."""

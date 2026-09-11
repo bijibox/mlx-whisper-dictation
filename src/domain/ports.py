@@ -291,6 +291,10 @@ class StatusBarControllerProtocol(Protocol):
         """Возвращает доступные системные голоса."""
         ...
 
+    def toggle_remove_repeated_transcript(self) -> None:
+        """Переключает удаление полных повторов ASR."""
+        ...
+
     def toggle_capitalize_first_letter(self) -> None:
         """Переключает правило заглавной буквы после распознавания."""
         ...

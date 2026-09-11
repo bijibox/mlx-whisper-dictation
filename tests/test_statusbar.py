@@ -1401,6 +1401,23 @@ class TestStatusBarMenuSelections:
         assert app.audio_artifact_cleanup_item.state == 1
         assert (Config.DEFAULTS_KEY_AUDIO_ARTIFACT_CLEANUP, True) in saved_bools
 
+    def test_toggle_repetition_rule_updates_menu_and_defaults(self, make_app, monkeypatch):
+        """Пункт меню выключает обход, сохраняет выбор и позволяет включить его снова."""
+        app, _recorder, transcriber = make_app(languages=["ru"])
+        saved = []
+        monkeypatch.setattr(app.app.settings_store, "save_bool", lambda key, value: saved.append((key, value)))
+        item = app.remove_repeated_transcript_item
+        assert item.state == 1
+        assert item.title in app.postprocessing_menu
+        app.toggle_remove_repeated_transcript(item)
+        assert transcriber.remove_repeated_transcript_enabled is False
+        assert item.state == 0
+        app.toggle_remove_repeated_transcript(item)
+        assert transcriber.remove_repeated_transcript_enabled is True
+        assert item.state == 1
+        assert saved == [(Config.DEFAULTS_KEY_REMOVE_REPEATED_TRANSCRIPT, False),
+                         (Config.DEFAULTS_KEY_REMOVE_REPEATED_TRANSCRIPT, True)]
+
     def test_toggle_capitalize_first_letter_updates_transcriber_and_defaults(
         self,
         make_app,

@@ -341,6 +341,7 @@ def test_transcriber_preferences_reads_typed_flags_and_token_count():
             Config.DEFAULTS_KEY_PASTE_AX: True,
             Config.DEFAULTS_KEY_PASTE_CLIPBOARD: True,
             Config.DEFAULTS_KEY_CAPITALIZE_FIRST_LETTER: False,
+            Config.DEFAULTS_KEY_REMOVE_REPEATED_TRANSCRIPT: False,
             Config.DEFAULTS_KEY_REMOVE_TRAILING_PERIOD_FOR_SINGLE_SENTENCE: False,
             Config.DEFAULTS_KEY_RESTORE_TRAILING_PERIOD_ON_NEXT_DICTATION: False,
             Config.DEFAULTS_KEY_AUDIO_ARTIFACT_CLEANUP: True,
@@ -356,6 +357,7 @@ def test_transcriber_preferences_reads_typed_flags_and_token_count():
     assert preferences.paste_ax_enabled is True
     assert preferences.paste_clipboard_enabled is True
     assert preferences.capitalize_first_letter_enabled is False
+    assert preferences.remove_repeated_transcript_enabled is False
     assert preferences.remove_trailing_period_for_single_sentence_enabled is False
     assert preferences.restore_trailing_period_on_next_dictation_enabled is False
     assert preferences.audio_artifact_cleanup_enabled is True

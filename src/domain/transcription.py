@@ -29,6 +29,28 @@ class TranscriptionPostprocessingRule:
 
 
 @dataclass(frozen=True, slots=True)
+class RemoveRepeatedTranscriptRule(TranscriptionPostprocessingRule):
+    """Оставляет одну копию полностью повторённой фразы из трёх и более слов."""
+
+    _min_words: int = 3
+
+    def apply(self, text: str) -> str:
+        """Сворачивает точный повтор всего текста; короткие и частичные повторы сохраняет."""
+        tokens = list(re.finditer(r"\S+", text))
+        values = [token.group() for token in tokens]
+        for size in range(1, len(tokens) // 2 + 1):
+            if len(tokens) % size:
+                continue
+            block = values[:size]
+            if all(value == block[index % size] for index, value in enumerate(values)):
+                # Проверяем кратчайший блок: «да да да да да да» не является фразой из трёх слов.
+                if sum(bool(re.search(r"\w", token)) for token in block) < self._min_words:
+                    return text
+                return text[: tokens[size - 1].end()].rstrip()
+        return text
+
+
+@dataclass(frozen=True, slots=True)
 class CapitalizeFirstLetterRule(TranscriptionPostprocessingRule):
     """Делает первый буквенный символ текста заглавным."""
 

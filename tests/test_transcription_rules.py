@@ -1,10 +1,30 @@
 """Юнит-тесты object-based правил постобработки транскрипции."""
 
+import pytest
 from src.domain.transcription import (
     CapitalizeFirstLetterRule,
+    RemoveRepeatedTranscriptRule,
     RemoveTrailingPeriodForSingleSentenceRule,
     TranscriptionPostprocessor,
 )
+
+
+@pytest.mark.parametrize("phrase", ["И сделай коммит", "А модель сколько памяти занимает?", "Это важное уточнение."])
+@pytest.mark.parametrize("copies", [2, 3])
+@pytest.mark.parametrize("separator", [" ", "\n"])
+def test_remove_repeated_transcript(phrase, copies, separator):
+    """Полные точные повторы фразы сворачиваются в первую копию."""
+    assert RemoveRepeatedTranscriptRule().apply(separator.join([phrase] * copies)) == phrase
+
+
+@pytest.mark.parametrize("text", [
+    "", "Да, да", "Очень очень важно", "Да да да да да да",
+    "Да нет Да нет Да нет", "И — ! И — !", "И сделай коммит",
+    "И сделай коммит И сделай пуш", "И сделай коммит И сделай коммит потом",
+])
+def test_repetition_rule_preserves_short_and_partial_repeats(text):
+    """Одиночные слова, короткие повторы и неточные совпадения сохраняются."""
+    assert RemoveRepeatedTranscriptRule().apply(text) == text
 
 
 def test_capitalize_first_letter_skips_leading_spaces_and_quotes() -> None:

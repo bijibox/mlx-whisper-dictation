@@ -666,6 +666,7 @@ def test_transcribe_applies_postprocessing_rules_in_order(app_module, monkeypatc
 def test_transcribe_preserves_repetition_in_insertion_and_history(app_module, monkeypatch, phrase):
     """Постобработка не удаляет полный повтор, который мог быть произнесён намеренно."""
     transcriber = make_transcriber(app_module)
+    transcriber.remove_repeated_transcript_enabled = False
     inserted: list[str] = []
     history: list[str] = []
     monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": f"{phrase} {phrase}"})
@@ -682,6 +683,7 @@ def test_transcribe_preserves_repetition_in_insertion_and_history(app_module, mo
 def test_transcribe_to_text_preserves_repetition(app_module, monkeypatch, phrase):
     """Сценарий возврата текста сохраняет повторы из ASR без догадок по одной строке."""
     transcriber = make_transcriber(app_module)
+    transcriber.remove_repeated_transcript_enabled = False
     monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": f"{phrase} {phrase}"})
     assert transcriber.transcribe_to_text(make_audio(), "ru") == f"{phrase} {phrase}"
 
@@ -690,6 +692,7 @@ def test_transcribe_to_text_preserves_repetition(app_module, monkeypatch, phrase
 def test_repetition_is_preserved_in_clipboard_fallback(app_module, monkeypatch, phrase):
     """При отсутствии методов вставки в буфере остаются все слова из результата ASR."""
     transcriber = make_transcriber(app_module)
+    transcriber.remove_repeated_transcript_enabled = False
     transcriber.paste_cgevent_enabled = False
     transcriber.paste_ax_enabled = False
     transcriber.paste_clipboard_enabled = False
@@ -699,6 +702,62 @@ def test_repetition_is_preserved_in_clipboard_fallback(app_module, monkeypatch, 
     monkeypatch.setattr(transcriber, "add_to_history", lambda *_args: None)
     transcriber.transcribe(make_audio(), "ru")
     assert copied == [f"{phrase} {phrase}"]
+
+
+@pytest.mark.parametrize("phrase", ["А модель сколько памяти занимает?", "И сделай коммит"])
+@pytest.mark.parametrize("mode", ["insert", "clipboard", "text"])
+def test_deduplication_keeps_original_in_history(app_module, monkeypatch, phrase, mode):
+    """Обход исправляет оба сбоя и оставляет оригинал доступным для восстановления."""
+    transcriber = make_transcriber(app_module)
+    transcriber.history = []
+    saved = []
+    output: list[str | None] = []
+    raw = f"{phrase} {phrase}"
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": raw})
+    monkeypatch.setattr(transcriber, "_save_history_records", lambda rows: saved.append(list(rows)))
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", output.append)
+    monkeypatch.setattr(transcriber, "_copy_to_clipboard", output.append)
+    assert transcriber.remove_repeated_transcript_enabled is True
+    if mode == "text":
+        output.append(transcriber.transcribe_to_text(make_audio(), "ru"))
+    else:
+        if mode == "clipboard":
+            transcriber.paste_cgevent_enabled = False
+            transcriber.paste_ax_enabled = False
+            transcriber.paste_clipboard_enabled = False
+        transcriber.transcribe(make_audio(), "ru")
+    assert output == [phrase]
+    assert raw in transcriber.history
+    assert any(row["text"] == raw for row in saved[-1])
+    if mode != "text":
+        assert transcriber.history[:2] == [phrase, raw]
+
+
+def test_deduplication_runs_before_period_chaining(app_module, monkeypatch):
+    """Точка после снятия дубля участвует в связывании следующей диктовки."""
+    transcriber = make_transcriber(app_module)
+    transcriber.restore_trailing_period_on_next_dictation_enabled = True
+    texts = iter(["Это важное уточнение. Это важное уточнение.", "Продолжим."])
+    inserted: list[str] = []
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": next(texts)})
+    monkeypatch.setattr(transcriber, "_type_text_via_cgevent", inserted.append)
+    monkeypatch.setattr(transcriber, "add_to_history", lambda *_args: None)
+    transcriber.transcribe(make_audio(), "ru")
+    transcriber.transcribe(make_audio(), "ru")
+    assert inserted == ["Это важное уточнение", ". Продолжим."]
+
+
+def test_deduplication_original_respects_private_history(app_module, monkeypatch):
+    """В приватном режиме оригинал доступен в сеансе, но не сохраняется на диск."""
+    transcriber = make_transcriber(app_module)
+    transcriber.set_private_mode(True)
+    saved: list[object] = []
+    raw = "И сделай коммит И сделай коммит"
+    monkeypatch.setattr(transcriber, "_save_history_records", saved.append)
+    monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": raw})
+    assert transcriber.transcribe_to_text(make_audio(), "ru") == "И сделай коммит"
+    assert raw in transcriber.history
+    assert saved == []
 
 
 def test_transcribe_can_disable_capitalization_rule(app_module, monkeypatch):
