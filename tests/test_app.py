@@ -620,7 +620,8 @@ def test_snapshot_reflects_initial_runtime_state(monkeypatch):
 
     assert snapshot.state == Config.STATUS_IDLE
     assert snapshot.started is False
-    assert snapshot.model_name == "whisper-large-v3-turbo"
+    assert snapshot.model_name == "mlx-community/whisper-large-v3-turbo"
+    assert snapshot.llm_model_name == Config.DEFAULT_LLM_MODEL_NAME
     assert snapshot.current_language == "ru"
     assert snapshot.show_recording_time_in_menu_bar is True
     assert snapshot.capitalize_first_letter_enabled is True
@@ -629,6 +630,16 @@ def test_snapshot_reflects_initial_runtime_state(monkeypatch):
     assert snapshot.audio_artifact_cleanup_enabled is False
     assert snapshot.current_input_device["index"] == 0
     assert recorder.input_device["index"] == 0
+
+
+def test_llm_selection_keeps_publisher_in_snapshot(monkeypatch):
+    """Выбор LLM сохраняет полное имя в состоянии, настройках и reader."""
+    controller, *_ = make_controller(monkeypatch)
+    selected = Config.LLM_MODEL_PRESETS[1]
+    controller.change_llm_model(selected)
+    assert controller.snapshot().llm_model_name == selected
+    assert controller.llm_processor.model_name == selected
+    assert controller.reader_preferences.preprocess_model == selected
 
 
 def test_multilingual_model_exposes_five_languages_and_restores_default(monkeypatch):
@@ -657,7 +668,7 @@ def test_selecting_russian_whisper_updates_model_language_and_snapshot(monkeypat
     assert controller.model_repo == Config.WHISPER_RUSSIAN_MODEL_REPO
     assert controller.languages == ["ru"]
     assert controller.current_language == "ru"
-    assert controller.snapshot().model_name == "whisper-large-v3-russian"
+    assert controller.snapshot().model_name == "antony66/whisper-large-v3-russian"
     controller.change_model(Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL)
     controller.change_language("en")
     assert controller.current_language == "en"
@@ -674,7 +685,7 @@ def test_noesis_selection_restores_configured_languages_after_russian_whisper(mo
     assert controller.languages == ["ru", "en", "ja"]
     assert controller.current_language == "ja"
     assert transcriber.model_name == Config.NOESIS_WHISPER_MODEL_REPO
-    assert controller.snapshot().model_name == "NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
+    assert controller.snapshot().model_name == "AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
 
 
 def test_noesis_selection_restores_auto_language_after_russian_whisper(monkeypatch):

@@ -214,12 +214,10 @@ class Config:
 
     @staticmethod
     def asr_model_display_name(model_repo: str) -> str:
-        """Возвращает точное имя выбранной ASR-модели для статуса и меню."""
+        """Показывает автора и полное имя ASR-модели, сохраняя вариант весов."""
         if model_repo.strip().lower() == Config.GIGAAM_MODEL_REPO.lower():
-            return Config.GIGAAM_MODEL_FILENAME
-        if model_repo.strip().lower() == Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL.lower():
-            return "GigaAM-Multilingual large_ctc"
-        return model_repo.rsplit("/", maxsplit=1)[-1]
+            return f"{Config.GIGAAM_MODEL_REPO} ({Config.GIGAAM_MODEL_FILENAME})"
+        return model_repo.strip()
 
     @staticmethod
     def asr_model_supported_languages(model_repo: str) -> tuple[str, ...] | None:

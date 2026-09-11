@@ -120,13 +120,15 @@ def install_defaults(monkeypatch, fake_defaults):
 def test_gigaam_preset_uses_exact_fp16_filename_in_ui():
     """Статус модели должен явно показывать выбранный FP16 GGUF."""
     assert Config.GIGAAM_MODEL_REPO in Config.MODEL_PRESETS
-    assert Config.asr_model_display_name(Config.GIGAAM_MODEL_REPO) == "gigaam-v3-e2e-rnnt-F16.gguf"
+    assert Config.asr_model_display_name(Config.GIGAAM_MODEL_REPO) == (
+        "handy-computer/gigaam-v3-e2e-rnnt-gguf (gigaam-v3-e2e-rnnt-F16.gguf)"
+    )
 
 
 def test_whisper_russian_preset_has_exact_name_and_russian_language():
     """Русская модель доступна для выбора с однозначным именем в меню."""
     assert "antony66/whisper-large-v3-russian" in Config.MODEL_PRESETS
-    assert Config.asr_model_display_name(Config.WHISPER_RUSSIAN_MODEL_REPO) == "whisper-large-v3-russian"
+    assert Config.asr_model_display_name(Config.WHISPER_RUSSIAN_MODEL_REPO) == "antony66/whisper-large-v3-russian"
     assert Config.asr_model_supported_languages(Config.WHISPER_RUSSIAN_MODEL_REPO) == ("ru",)
 
 
@@ -135,14 +137,14 @@ def test_noesis_whisper_preset_keeps_full_name_and_configured_languages():
     model = "AMAImedia/NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
     assert model == Config.NOESIS_WHISPER_MODEL_REPO
     assert model in Config.MODEL_PRESETS
-    assert Config.asr_model_display_name(model) == "NOESIS-Whisper3-1.6B-Large-Turbo-Darwin-99LANG-BF16"
+    assert Config.asr_model_display_name(model) == model
     assert Config.asr_model_supported_languages(model) is None
 
 
 def test_gigaam_multilingual_preset_uses_large_ctc_and_five_languages():
     """В список диктовки входит large_ctc, но не encoder-only large_ssl."""
     assert Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL in Config.MODEL_PRESETS
-    assert Config.asr_model_display_name(Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL) == "GigaAM-Multilingual large_ctc"
+    assert Config.asr_model_display_name(Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL) == "ai-sage/GigaAM-Multilingual@large_ctc"
     assert Config.asr_model_supported_languages(Config.GIGAAM_MULTILINGUAL_LARGE_CTC_MODEL) == (
         "ru",
         "en",

@@ -276,7 +276,7 @@ def make_snapshot(**overrides):
         started=False,
         elapsed_time=0,
         model_repo="mlx-community/whisper-large-v3-turbo",
-        model_name="whisper-large-v3-turbo",
+        model_name="mlx-community/whisper-large-v3-turbo",
         hotkey_status="левая ⌘ + ⌥",
         secondary_hotkey_status="не задан",
         llm_hotkey_status="не задан",
@@ -329,7 +329,7 @@ def make_snapshot(**overrides):
         total_tokens=123,
         llm_download_title="✅ LLM-модель загружена",
         llm_download_interactive=False,
-        llm_model_name="gemma-4-26b-a4b-it-4bit",
+        llm_model_name=Config.DEFAULT_LLM_MODEL_NAME,
         llm_model_options=list(Config.LLM_MODEL_PRESETS),
     )
     return replace(base_snapshot, **overrides)
@@ -546,7 +546,7 @@ def test_menu_selection_loads_model_and_applies_ready_status_on_ui_thread(make_a
     monkeypatch.setattr(ui_module, "_call_on_main_thread", dispatch)
     app, *_ = make_app(asr_model_loader=load)
     app.app.subscribe(lambda snapshot: ready.set() if snapshot.model_load_status == "ready" else None)
-    app.change_model(app._menu_item("Модель: whisper-large-v3-russian"))
+    app.change_model(app._menu_item("Модель: antony66/whisper-large-v3-russian"))
     try:
         assert entered.wait(3)
         assert "⏳ загрузка…" in app.model_item.title
@@ -596,6 +596,46 @@ def test_delayed_loading_result_cannot_overwrite_newer_menu_selection(monkeypatc
     assert "russian" in app.model_item.title
     assert "⏳ загрузка…" in app.model_item.title
     assert "✅ готова" not in app.model_item.title
+
+
+def test_all_asr_presets_show_publisher_and_full_name(make_app):
+    """В списке распознавания видны автор и полное имя каждого пресета."""
+    app, *_ = make_app()
+    for model in Config.MODEL_PRESETS:
+        title = app._model_menu_title(model)
+        assert model in title
+        assert app._menu_item(title).title == title
+    assert Config.DEFAULT_MODEL_NAME in app.model_item.title
+
+
+def test_llm_menu_distinguishes_same_model_name_from_different_publishers():
+    """Одинаковые имена у разных авторов имеют отдельные пункты и отметки выбора."""
+    first, second = "alice/shared-model", "bob/shared-model"
+    snapshot = make_snapshot(llm_model_name=second, llm_model_options=[first, second])
+    controller = FakeDictationController(snapshot)
+    app = ui_module.StatusBarApp(cast("Any", controller))
+    first_item, second_item = app.llm_model_menu[f"LLM: {first}"], app.llm_model_menu[f"LLM: {second}"]
+    assert first_item.state == 0
+    assert second_item.state == 1
+    assert app.llm_model_menu.title == f"🤖 LLM-модель: {second}"
+    app._change_llm_model(first_item)
+    assert controller.calls == [("change_llm_model", first)]
+    controller.emit(replace(snapshot, llm_model_name=first))
+    assert first_item.state == 1
+    assert second_item.state == 0
+    assert app.llm_model_menu.title == f"🤖 LLM-модель: {first}"
+
+
+def test_tts_menu_preserves_publisher_when_selecting_model(make_app, monkeypatch):
+    """TTS выбирает точный репозиторий, даже если имя совпадает у двух авторов."""
+    first, second = "alice/shared-tts", "bob/shared-tts"
+    monkeypatch.setattr(ui_module, "TTS_MLX_MODEL_OPTIONS", [first, second])
+    app, *_ = make_app()
+    app.change_reader_tts_mlx_model(app.reader_tts_mlx_model_menu[second])
+    assert app.reader_tts_mlx_model == second
+    assert app.reader_tts_mlx_model_menu.title == f"MLX-модель: {second}"
+    assert app.reader_tts_mlx_model_menu[first].state == 0
+    assert app.reader_tts_mlx_model_menu[second].state == 1
 
 
 class TestStatusBarInit:
@@ -1103,11 +1143,11 @@ class TestStatusBarMenuSelections:
     def test_change_model_from_menu_updates_transcriber(self, make_app):
         """Выбор модели из меню должен переключать модель в transcriber."""
         app, _recorder, transcriber = make_app(languages=["ru"], max_time=30)
-        item = app._menu_item("Модель: whisper-turbo")
+        item = app._menu_item("Модель: mlx-community/whisper-turbo")
 
         app.change_model(item)
 
-        assert app.model_name == "whisper-turbo"
+        assert app.model_name == "mlx-community/whisper-turbo"
         assert transcriber.model_name == "mlx-community/whisper-turbo"
         assert "whisper-turbo" in app.model_item.title
         assert item.state == 1
@@ -1118,7 +1158,7 @@ class TestStatusBarMenuSelections:
         app, *_ = make_app(languages=["ru"], max_time=30)
         monkeypatch.setattr(app.app.settings_store, "save_str", lambda key, value: saved_values.append((key, value)))
 
-        app.change_model(app._menu_item("Модель: whisper-turbo"))
+        app.change_model(app._menu_item("Модель: mlx-community/whisper-turbo"))
 
         assert (Config.DEFAULTS_KEY_MODEL, "mlx-community/whisper-turbo") in saved_values
 
@@ -1126,7 +1166,7 @@ class TestStatusBarMenuSelections:
         """После выбора large_ctc меню должно показать все пять языков."""
         app, *_ = make_app(languages=["ru"], max_time=30)
 
-        app.change_model(app._menu_item("Модель: GigaAM-Multilingual large_ctc"))
+        app.change_model(app._menu_item("Модель: ai-sage/GigaAM-Multilingual@large_ctc"))
 
         assert app.languages == ["ru", "en", "kk", "ky", "uz"]
         for language in app.languages:
@@ -1247,6 +1287,7 @@ class TestStatusBarMenuSelections:
         app.prompt_reader_tts_mlx_model(None)
 
         assert app.reader_tts_mlx_model == "mlx-community/custom-streaming-tts"
+        assert app.reader_tts_mlx_model_menu.title == "MLX-модель: mlx-community/custom-streaming-tts"
         assert (Config.DEFAULTS_KEY_READER_TTS_MLX_MODEL, "mlx-community/custom-streaming-tts") in saved_values
         assert app.reader_tts_mlx_model_menu["Задать модель..."].state == 1
 
@@ -1312,7 +1353,7 @@ class TestStatusBarMenuSelections:
         app.apply_microphone_profile(app.microphone_profiles_menu["Встречи"])
 
         assert recorder.input_device["index"] == 4
-        assert app.model_name == "whisper-turbo"
+        assert app.model_name == "mlx-community/whisper-turbo"
         assert app.max_time == 60
         assert app.performance_mode == Config.PERFORMANCE_MODE_FAST
         assert transcriber.private_mode_enabled is True

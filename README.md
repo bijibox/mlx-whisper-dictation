@@ -486,6 +486,10 @@ Transformers через `prompt_ids`, MLX через `initial_prompt`. Qwen по
 
 ## Выбор модели
 
+В меню моделей распознавания, LLM и MLX TTS отображается полное имя вместе с автором репозитория:
+например, `antony66/whisper-large-v3-russian` или `mlx-community/whisper-large-v3-turbo`.
+Для GigaAM также видны имя выбранного GGUF-файла или вариант `@large_ctc`.
+
 Текущий рекомендуемый вариант по умолчанию:
 
 ```bash

@@ -106,7 +106,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         self.llm_model_menu = rumps.MenuItem(f"🤖 LLM-модель: {self.llm_model_name}")
         for llm_model in self.llm_model_options:
             item = rumps.MenuItem(self._llm_model_menu_title(llm_model), callback=self._change_llm_model)
-            item.state = int(llm_model.rsplit("/", maxsplit=1)[-1] == self.llm_model_name)
+            item.state = int(llm_model == self.llm_model_name)
             self.llm_model_menu.add(item)
         self.llm_prompt_menu = rumps.MenuItem("🤖 Системный промпт LLM")
         for prompt_name in Config.LLM_PROMPT_PRESETS:
@@ -206,10 +206,10 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         self.reader_tts_engine_menu = rumps.MenuItem(f"Backend: {self._format_tts_engine(self.reader_tts_engine)}")
         for title in TTS_ENGINE_LABELS.values():
             self.reader_tts_engine_menu.add(rumps.MenuItem(title, callback=self.change_reader_tts_engine))
-        self.reader_tts_mlx_model_menu = rumps.MenuItem(f"MLX-модель: {self._short_model_name(self.reader_tts_mlx_model)}")
+        self.reader_tts_mlx_model_menu = rumps.MenuItem(f"MLX-модель: {self.reader_tts_mlx_model}")
         for model_name in TTS_MLX_MODEL_OPTIONS:
             self.reader_tts_mlx_model_menu.add(
-                rumps.MenuItem(self._short_model_name(model_name), callback=self.change_reader_tts_mlx_model)
+                rumps.MenuItem(model_name, callback=self.change_reader_tts_mlx_model)
             )
         self.reader_tts_mlx_model_menu.add(None)
         self.reader_tts_mlx_model_menu.add(rumps.MenuItem("Задать модель...", callback=self.prompt_reader_tts_mlx_model))
@@ -707,7 +707,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
 
     def _llm_model_menu_title(self, model_repo: str) -> str:
         """Возвращает подпись пункта меню LLM-модели."""
-        return f"LLM: {model_repo.rsplit('/', maxsplit=1)[-1]}"
+        return f"LLM: {model_repo}"
 
     def _max_time_menu_title(self, max_time_value: float | None) -> str:
         """Возвращает подпись пункта меню лимита записи."""
@@ -751,10 +751,6 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
     def _format_tts_engine(self, engine: str) -> str:
         """Форматирует backend TTS для меню."""
         return TTS_ENGINE_LABELS.get(engine, TTS_ENGINE_LABELS["apple"])
-
-    def _short_model_name(self, model_name: str) -> str:
-        """Возвращает короткое имя модели для меню."""
-        return model_name.rsplit("/", maxsplit=1)[-1]
 
     def _format_tts_max_minutes(self, max_minutes: int) -> str:
         """Форматирует лимит длительности TTS."""
@@ -807,7 +803,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         self.reader_rsvp_chunk_menu.title = f"Размер chunk: {self.reader_rsvp_chunk_size}"
         self.reader_rsvp_font_menu.title = f"Размер шрифта: {self.reader_rsvp_font_size}"
         self.reader_tts_engine_menu.title = f"Backend: {self._format_tts_engine(self.reader_tts_engine)}"
-        self.reader_tts_mlx_model_menu.title = f"MLX-модель: {self._short_model_name(self.reader_tts_mlx_model)}"
+        self.reader_tts_mlx_model_menu.title = f"MLX-модель: {self.reader_tts_mlx_model}"
         self.reader_tts_rate_menu.title = f"Скорость речи: {self._format_tts_rate(self.reader_tts_rate_multiplier)}"
         self.reader_tts_rate_value_item.title = f"Скорость: {self._format_tts_rate(self.reader_tts_rate_multiplier)}"
         self.reader_tts_max_minutes_menu.title = f"Макс. длина аудио: {self._format_tts_max_minutes(self.reader_tts_max_minutes)}"
@@ -842,7 +838,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         for llm_model in self.llm_model_options:
             title = self._llm_model_menu_title(llm_model)
             with contextlib.suppress(KeyError):
-                self._menu_item(title).state = int(llm_model.rsplit("/", maxsplit=1)[-1] == self.llm_model_name)
+                self._menu_item(title).state = int(llm_model == self.llm_model_name)
 
         for wpm in RSVP_WPM_OPTIONS:
             self.reader_rsvp_wpm_menu[f"{wpm} wpm"].state = int(wpm == self.reader_rsvp_wpm)
@@ -857,8 +853,7 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
             self.reader_tts_engine_menu[title].state = int(engine == self.reader_tts_engine)
 
         for model_name in TTS_MLX_MODEL_OPTIONS:
-            title = self._short_model_name(model_name)
-            self.reader_tts_mlx_model_menu[title].state = int(model_name == self.reader_tts_mlx_model)
+            self.reader_tts_mlx_model_menu[model_name].state = int(model_name == self.reader_tts_mlx_model)
         self.reader_tts_mlx_model_menu["Задать модель..."].state = int(self.reader_tts_mlx_model not in TTS_MLX_MODEL_OPTIONS)
 
         for max_minutes in TTS_MAX_MINUTES_OPTIONS:
@@ -1235,9 +1230,8 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
 
     def change_reader_tts_mlx_model(self, sender: rumps.MenuItem) -> None:
         """Меняет MLX TTS-модель."""
-        selected = next((model_name for model_name in TTS_MLX_MODEL_OPTIONS if self._short_model_name(model_name) == sender.title), None)
-        if selected is not None:
-            self.app.change_reader_tts_mlx_model(selected)
+        if sender.title in TTS_MLX_MODEL_OPTIONS:
+            self.app.change_reader_tts_mlx_model(sender.title)
 
     def prompt_reader_tts_mlx_model(self, _sender: rumps.MenuItem) -> None:
         """Открывает диалог точного имени MLX TTS-модели."""

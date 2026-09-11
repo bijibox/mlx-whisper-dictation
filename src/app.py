@@ -447,7 +447,7 @@ class DictationApp:
         self.llm_model_options = list(Config.LLM_MODEL_PRESETS)
         if self.launch_config.llm_model not in self.llm_model_options:
             self.llm_model_options.insert(0, self.launch_config.llm_model)
-        self.llm_model_name = self.launch_config.llm_model.rsplit("/", maxsplit=1)[-1]
+        self.llm_model_name = self.launch_config.llm_model
         self.max_time_options: list[float | None] = list(Config.MAX_TIME_PRESETS)
         if self.launch_config.max_time not in self.max_time_options:
             self.max_time_options.insert(0, self.launch_config.max_time)
