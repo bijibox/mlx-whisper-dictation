@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 import AppKit
 import Quartz
@@ -54,9 +55,24 @@ class RecordingOverlay:
             import HIServices  # noqa: PLC0415
 
             system_wide = HIServices.AXUIElementCreateSystemWide()
+            focus_source = system_wide
+            frontmost = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            if frontmost is not None:
+                focus_source = HIServices.AXUIElementCreateApplication(frontmost.processIdentifier())
+                # Electron строит дерево полей ввода после запроса вспомогательного приложения.
+                err, enabled = HIServices.AXUIElementCopyAttributeValue(
+                    focus_source, "AXManualAccessibility", None,
+                )
+                if err == 0 and not enabled:
+                    HIServices.AXUIElementSetAttributeValue(focus_source, "AXManualAccessibility", True)
+
             err, focused = HIServices.AXUIElementCopyAttributeValue(
-                system_wide, HIServices.kAXFocusedUIElementAttribute, None,
+                focus_source, HIServices.kAXFocusedUIElementAttribute, None,
             )
+            if err != 0 or focused is None:
+                err, focused = HIServices.AXUIElementCopyAttributeValue(
+                    system_wide, HIServices.kAXFocusedUIElementAttribute, None,
+                )
             if err != 0 or focused is None:
                 return None
 
@@ -72,69 +88,73 @@ class RecordingOverlay:
             if err != 0 or bounds_value is None:
                 return None
 
-            # bounds_value — AXValue типа CGRect
-            if hasattr(bounds_value, "x"):
-                # Прямой CGRect/NSRect
-                return (bounds_value.origin.x, bounds_value.origin.y, bounds_value.size.height)
-
-            # AXValueGetValue распаковывает AXValue в CGRect
-            import ctypes as _ct  # noqa: PLC0415
-
-            class _CGRect(_ct.Structure):
-                class _CGPoint(_ct.Structure):
-                    _fields_ = [("x", _ct.c_double), ("y", _ct.c_double)]
-
-                class _CGSize(_ct.Structure):
-                    _fields_ = [("width", _ct.c_double), ("height", _ct.c_double)]
-
-                _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
-
-            rect = _CGRect()
-            # kAXValueTypeCGRect = 4
-            ok = HIServices.AXValueGetValue(bounds_value, 4, _ct.byref(rect))
-            if not ok:
+            # PyObjC возвращает (успех, CGRect), выходной аргумент передаётся как None.
+            ok, rect = HIServices.AXValueGetValue(bounds_value, HIServices.kAXValueCGRectType, None)
+            if not ok or rect is None:
                 return None
-            return (rect.origin.x, rect.origin.y, rect.size.height)  # noqa: TRY300
+            x, y, height = float(rect.origin.x), float(rect.origin.y), float(rect.size.height)
+            if not all(math.isfinite(value) for value in (x, y, height)) or height <= 0:
+                return None
+            return (x, y, height)  # noqa: TRY300
         except Exception:
             LOGGER.debug("🎯 Не удалось определить позицию каретки через AX API", exc_info=True)
             return None
+
+    @classmethod
+    def _get_window_position(cls) -> tuple[float, float] | None:
+        """Размещает окно возле каретки или мыши на соответствующем мониторе."""
+        screens = list(AppKit.NSScreen.screens())
+        if not screens:
+            LOGGER.warning("🎯 Нет доступного экрана для показа индикатора")
+            return None
+
+        caret = cls._get_caret_position()
+        if caret is not None:
+            qx, qy, caret_height = caret
+            # Общая система Quartz привязана к верхнему краю первого экрана,
+            # даже когда активное окно находится на другом мониторе.
+            primary_frame = screens[0].frame()
+            primary_top = primary_frame.origin.y + primary_frame.size.height
+            anchor_x = qx
+            anchor_y = primary_top - qy - caret_height
+            pos_x = anchor_x + cls._CARET_OFFSET_X
+            pos_y = anchor_y - cls._WINDOW_HEIGHT - cls._CARET_OFFSET_Y
+            LOGGER.info("🎯 Позиция каретки: Quartz(%.0f, %.0f)", qx, qy)
+        else:
+            mouse = AppKit.NSEvent.mouseLocation()
+            anchor_x, anchor_y = mouse.x, mouse.y
+            pos_x = anchor_x + cls._MOUSE_OFFSET_X
+            pos_y = anchor_y + cls._MOUSE_OFFSET_Y
+            LOGGER.info("🎯 Каретка не найдена, используем позицию мыши: (%.0f, %.0f)", anchor_x, anchor_y)
+
+        target_screen = screens[0]
+        for screen in screens:
+            bounds = screen.frame()
+            if (bounds.origin.x <= anchor_x < bounds.origin.x + bounds.size.width
+                    and bounds.origin.y <= anchor_y < bounds.origin.y + bounds.size.height):
+                target_screen = screen
+                break
+
+        visible = target_screen.visibleFrame()
+        min_x, min_y = visible.origin.x, visible.origin.y
+        max_x = min_x + visible.size.width - cls._WINDOW_WIDTH
+        max_y = min_y + visible.size.height - cls._WINDOW_HEIGHT
+        if caret is not None:
+            if pos_x > max_x:
+                pos_x = anchor_x - cls._WINDOW_WIDTH - cls._CARET_OFFSET_X
+            if pos_y < min_y:
+                # У нижней границы показываем таймер над кареткой, не закрывая ввод.
+                pos_y = anchor_y + caret[2] + cls._CARET_OFFSET_Y
+        return (max(min_x, min(pos_x, max_x)), max(min_y, min(pos_y, max_y)))
 
     def show(self) -> None:
         """Показывает индикатор записи рядом с курсором ввода (или мыши)."""
         try:
             self.hide()
-
-            screen = AppKit.NSScreen.mainScreen()
-            if screen is None:
-                LOGGER.warning("🎯 Нет доступного экрана для показа индикатора")
+            position = self._get_window_position()
+            if position is None:
                 return
-
-            screen_frame = screen.frame()
-            screen_height = screen_frame.size.height
-
-            # Пробуем получить позицию каретки (координаты Quartz: origin сверху-слева)
-            caret = self._get_caret_position()
-            if caret is not None:
-                qx, qy, caret_h = caret
-                # Конвертируем Quartz → Cocoa (origin снизу-слева)
-                cocoa_y = screen_height - qy - caret_h
-                pos_x = qx + self._CARET_OFFSET_X
-                pos_y = cocoa_y - self._WINDOW_HEIGHT - self._CARET_OFFSET_Y
-                LOGGER.info("🎯 Позиция каретки: Quartz(%.0f, %.0f), Cocoa(%.0f, %.0f)", qx, qy, pos_x, pos_y)
-            else:
-                # Фоллбэк: позиция мыши (уже в координатах Cocoa)
-                mouse_loc = AppKit.NSEvent.mouseLocation()
-                pos_x = mouse_loc.x + self._MOUSE_OFFSET_X
-                pos_y = mouse_loc.y + self._MOUSE_OFFSET_Y
-                LOGGER.info("🎯 Каретка не найдена, используем позицию мыши: (%.0f, %.0f)", pos_x, pos_y)
-
-            # Следим, чтобы окошко не выходило за границы экрана
-            if pos_x + self._WINDOW_WIDTH > screen_frame.origin.x + screen_frame.size.width:
-                pos_x = pos_x - self._WINDOW_WIDTH - self._CARET_OFFSET_X * 2
-            pos_y = max(pos_y, screen_frame.origin.y)
-            if pos_y + self._WINDOW_HEIGHT > screen_frame.origin.y + screen_frame.size.height:
-                pos_y = screen_frame.origin.y + screen_frame.size.height - self._WINDOW_HEIGHT
-
+            pos_x, pos_y = position
             frame = ((pos_x, pos_y), (self._WINDOW_WIDTH, self._WINDOW_HEIGHT))
 
             # NSWindowStyleMaskBorderless = 0 — окно без рамки и заголовка
