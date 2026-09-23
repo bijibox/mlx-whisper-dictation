@@ -775,8 +775,8 @@ def test_repetition_is_preserved_in_clipboard_fallback(app_module, monkeypatch, 
 
 @pytest.mark.parametrize("phrase", ["А модель сколько памяти занимает?", "И сделай коммит"])
 @pytest.mark.parametrize("mode", ["insert", "clipboard", "text"])
-def test_deduplication_keeps_original_in_history(app_module, monkeypatch, phrase, mode):
-    """Обход исправляет оба сбоя и оставляет оригинал доступным для восстановления."""
+def test_deduplication_keeps_original_in_one_history_record(app_module, monkeypatch, phrase, mode):
+    """Исправленный текст и оригинал занимают одну запись истории."""
     transcriber = make_transcriber(app_module)
     transcriber.history = []
     saved = []
@@ -796,10 +796,10 @@ def test_deduplication_keeps_original_in_history(app_module, monkeypatch, phrase
             transcriber.paste_clipboard_enabled = False
         transcriber.transcribe(make_audio(), "ru")
     assert output == [phrase]
-    assert raw in transcriber.history
-    assert any(row["text"] == raw for row in saved[-1])
-    if mode != "text":
-        assert transcriber.history[:2] == [phrase, raw]
+    assert transcriber.history == [phrase]
+    assert saved[-1][0]["text"] == phrase
+    assert saved[-1][0]["original_text"] == raw
+    assert len(saved[-1]) == 1
 
 
 def test_deduplication_runs_before_period_chaining(app_module, monkeypatch):
@@ -825,8 +825,21 @@ def test_deduplication_original_respects_private_history(app_module, monkeypatch
     monkeypatch.setattr(transcriber, "_save_history_records", saved.append)
     monkeypatch.setattr(transcriber, "_run_transcription", lambda *_args: {"text": raw})
     assert transcriber.transcribe_to_text(make_audio(), "ru") == "И сделай коммит"
-    assert raw in transcriber.history
+    assert transcriber.history == ["И сделай коммит"]
+    assert transcriber.history_records[0]["original_text"] == raw
     assert saved == []
+
+
+def test_dictionary_retry_original_is_available_in_history(app_module, monkeypatch):
+    """Результат повторного ASR-прохода хранит первую расшифровку рядом с исправленной."""
+    transcriber = make_transcriber(app_module)
+    monkeypatch.setattr(
+        transcriber,
+        "_run_transcription",
+        lambda *_args: {"text": "Проверь проект.", "dictionary_original_text": "Проверь проект. Проверь проект."},
+    )
+    assert transcriber.transcribe_to_text(make_audio(), "ru") == "Проверь проект"
+    assert transcriber.history_records[0]["original_text"] == "Проверь проект. Проверь проект."
 
 
 def test_transcribe_can_disable_capitalization_rule(app_module, monkeypatch):
@@ -994,7 +1007,7 @@ def test_short_sentence_duplicate_is_removed_before_contextual_insertion(app_mod
     assert field[0] == "Проверяю. Второе предложение."
     transcriber.transcribe(make_audio(), "ru")
     assert field[0] == "Проверяю. Второе предложение. И еще одно."
-    assert "Второе предложение. Второе предложение." in transcriber.history
+    assert transcriber.history_records[1]["original_text"] == "Второе предложение. Второе предложение."
 
 
 @pytest.mark.parametrize("before", ["Вот, например,", "Вот, например, "])

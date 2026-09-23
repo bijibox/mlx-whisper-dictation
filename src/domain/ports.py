@@ -69,6 +69,7 @@ class StatusBarControllerProtocol(Protocol):
     audio_artifact_cleanup_enabled: bool
     llm_clipboard_enabled: bool
     history: list[str]
+    history_records: list[HistoryRecord]
     total_tokens: int
     recording_overlay: RecordingOverlayProtocol
     key_listener: Any

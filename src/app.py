@@ -35,7 +35,7 @@ from .domain.reader_types import (
     TTSPort,
     TTSVoice,
 )
-from .domain.types import AppPreferences, AppSnapshot, LaunchConfig, MicrophoneProfile
+from .domain.types import AppPreferences, AppSnapshot, HistoryRecord, LaunchConfig, MicrophoneProfile
 from .use_cases.hotkey_management import HotkeyManagementUseCases
 from .use_cases.llm_pipeline import LlmPipelineUseCases
 from .use_cases.microphone_profiles import MicrophoneProfilesUseCases
@@ -490,6 +490,7 @@ class DictationApp:
         self._display_sleep_release_timer: threading.Timer | None = None
         self.display_sleep_release_delay_seconds = Config.DISPLAY_SLEEP_RELEASE_GRACE_SECONDS
         self._reader_worker: threading.Thread | None = None
+        self._shutdown_complete = False
 
         llm_cached = self.llm_processor.is_model_cached() if self.llm_processor is not None else False
         self._llm_download_title = "✅ LLM-модель загружена" if llm_cached else "📥 Скачать LLM-модель…"
@@ -853,6 +854,11 @@ class DictationApp:
     def history(self) -> list[str]:
         """Возвращает историю транскрипций."""
         return list(getattr(self.transcriber, "history", []))
+
+    @property
+    def history_records(self) -> list[HistoryRecord]:
+        """Возвращает записи истории с исходными ASR-вариантами."""
+        return list(getattr(self.transcriber, "history_records", []))
 
     @property
     def total_tokens(self) -> int:
@@ -1745,3 +1751,29 @@ class DictationApp:
             self.tts_speaker.stop()
             return True
         return False
+
+    def shutdown(self) -> None:
+        """Останавливает активные ресурсы перед завершением приложения."""
+        if self._shutdown_complete:
+            return
+        self._shutdown_complete = True
+        actions = [
+            ("запись", self.recorder.cancel if self.started else None),
+            ("хоткеи", getattr(self.key_listener, "stop", None)),
+            ("индикатор записи", self.recording_overlay.hide),
+            ("RSVP", self.rsvp_display.close),
+            ("TTS", self.tts_speaker.stop),
+            ("таймер дисплея", self._cancel_pending_display_sleep_release),
+            (
+                "защита дисплея",
+                lambda: self.release_display_sleep_for_active_session(immediate=True, reason="shutdown"),
+            ),
+        ]
+        for label, action in actions:
+            if action is None:
+                continue
+            try:
+                action()
+            except Exception:
+                LOGGER.exception("⚠️ Не удалось остановить ресурс при завершении: %s", label)
+        self.started = False

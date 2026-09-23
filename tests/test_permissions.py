@@ -258,3 +258,24 @@ class TestNotifications:
 
         assert "❌ Не удалось показать системное уведомление macOS: нет Info.plist" in caplog.text
         assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_unregister_workspace_observer_removes_subscription(monkeypatch):
+    """При завершении NSWorkspace observer снимается с notification center."""
+    import src.infrastructure.permissions as permissions_module
+
+    removed: list[object] = []
+    observer = object()
+    center = type("Center", (), {"removeObserver_": lambda self, value: removed.append(value)})()
+    workspace = type("Workspace", (), {"notificationCenter": lambda self: center})()
+    monkeypatch.setattr(permissions_module.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        permissions_module.AppKit,
+        "NSWorkspace",
+        type("WorkspaceStub", (), {"sharedWorkspace": staticmethod(lambda: workspace)}),
+    )
+
+    permissions_module.unregister_workspace_observer(observer)
+    permissions_module.unregister_workspace_observer(None)
+
+    assert removed == [observer]

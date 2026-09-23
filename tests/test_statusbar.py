@@ -527,6 +527,48 @@ def make_app(patched_app_module):
     return _make
 
 
+def test_history_shows_corrected_text_and_original_in_one_item(make_app):
+    """Исходный ASR-текст доступен внутри одной записи истории."""
+    app, _recorder, transcriber = make_app()
+    transcriber.history = ["Проверь проект"]
+    transcriber.history_records = [
+        {"text": "Проверь проект", "original_text": "Проверь проект. Проверь проект.", "created_at": 1.0}
+    ]
+    copied: list[str] = []
+    app.app.copy_history_text = copied.append
+
+    app._refresh_history_menu()
+
+    item = app.history_menu["Проверь проект"]
+    assert list(item.keys()) == ["Скопировать исправленный текст", "Скопировать исходный текст"]
+    item["Скопировать исправленный текст"].callback(item["Скопировать исправленный текст"])
+    item["Скопировать исходный текст"].callback(item["Скопировать исходный текст"])
+    assert copied == ["Проверь проект", "Проверь проект. Проверь проект."]
+
+
+def test_controller_shutdown_cancels_active_resources_once(make_app, monkeypatch):
+    """При выходе отменяются запись и reader, останавливаются хоткеи и защита дисплея."""
+    app, recorder, _transcriber = make_app()
+    controller = app.app
+    events: list[str] = []
+    controller.key_listener = type("Listener", (), {"stop": lambda self: events.append("hotkeys")})()
+    monkeypatch.setattr(controller.recording_overlay, "hide", lambda: events.append("overlay"))
+    monkeypatch.setattr(controller.rsvp_display, "close", lambda: events.append("rsvp"))
+    monkeypatch.setattr(controller.tts_speaker, "stop", lambda: events.append("tts"))
+    monkeypatch.setattr(
+        controller,
+        "release_display_sleep_for_active_session",
+        lambda **kwargs: events.append("display"),
+    )
+    controller.started = True
+
+    controller.shutdown()
+    controller.shutdown()
+
+    assert recorder.cancelled is True
+    assert events == ["hotkeys", "overlay", "rsvp", "tts", "display"]
+
+
 @pytest.mark.parametrize("model", [Config.WHISPER_RUSSIAN_MODEL_REPO, Config.OPENAI_WHISPER_MODEL_REPO])
 def test_menu_selection_loads_model_and_applies_ready_status_on_ui_thread(make_app, monkeypatch, model):
     entered, release, ready = Event(), Event(), Event()

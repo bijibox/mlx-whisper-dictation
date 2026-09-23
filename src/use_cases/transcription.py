@@ -770,18 +770,28 @@ class TranscriptionUseCases:
             raise RuntimeError("Cmd+V runtime не настроен")
         self._send_cmd_v_runtime()
 
-    def add_to_history(self, text: str) -> None:
+    @property
+    def history_records(self) -> list[HistoryRecord]:
+        """Возвращает записи истории вместе с исходным ASR-текстом, если он сохранён."""
+        self._sync_internal_history_from_public_list()
+        return [record.copy() for record in self._history_records]
+
+    def add_to_history(self, text: str, original_text: str | None = None) -> None:
         """Добавляет распознанный текст в историю.
 
         Вставляет текст в начало списка, удаляет записи старше 24 часов,
         сохраняет через persistence-адаптер и вызывает callback для обновления UI.
 
         Args:
-            text: Распознанный текст.
+            text: Исправленный распознанный текст.
+            original_text: Исходная расшифровка до исправления повтора.
         """
         self._sync_internal_history_from_public_list()
         self._prune_expired_history()
-        self._history_records.insert(0, {"text": text, "created_at": self._current_time()})
+        record: HistoryRecord = {"text": text, "created_at": self._current_time()}
+        if original_text and original_text != text:
+            record["original_text"] = original_text
+        self._history_records.insert(0, record)
         self._sync_history_state()
         if not self.private_mode_enabled:
             self._save_history_records(self._history_records)
@@ -969,6 +979,9 @@ class TranscriptionUseCases:
         original_text = text
         text = self._remove_transcript_repetition(text)
         repetition_was_removed = text != original_text
+        raw_text = str(result.get("dictionary_original_text") or original_text) if (
+            repetition_was_removed or result.get("dictionary_original_text")
+        ) else None
         trailing_period_was_removed = self._trailing_period_was_removed(text)
         text = self._postprocess_transcribed_text(text)
         self.diagnostics_store.save_transcription_artifacts(stem, diagnostics, result=result, text=text)
@@ -1001,9 +1014,10 @@ class TranscriptionUseCases:
         output_text = self._apply_pending_period_prefix(text)
 
         # Сохраняем только диктовку; прочитанный текст поля в историю не попадает.
-        if repetition_was_removed:
-            self.add_to_history(original_text)
-        self.add_to_history(output_text)
+        if raw_text:
+            self.add_to_history(output_text, raw_text)
+        else:
+            self.add_to_history(output_text)
 
         if not self._is_accessibility_trusted():
             self._reset_pending_period_prefix_for_next_dictation()
@@ -1124,6 +1138,9 @@ class TranscriptionUseCases:
         original_text = str(result.get("text", "")).strip()
         text = self._remove_transcript_repetition(original_text)
         repetition_was_removed = text != original_text
+        raw_text = str(result.get("dictionary_original_text") or original_text) if (
+            repetition_was_removed or result.get("dictionary_original_text")
+        ) else None
         text = self._postprocess_transcribed_text(text)
         LOGGER.info("🧠 Транскрипция завершена: длина=%d, текст=%r", len(text), text[:120])
         self.add_token_usage(extract_transcription_token_count(result))
@@ -1137,6 +1154,6 @@ class TranscriptionUseCases:
             LOGGER.warning("👻 Отброшен галлюцинаторный результат: %r", text)
             return None
 
-        if repetition_was_removed:
-            self.add_to_history(original_text)
+        if raw_text:
+            self.add_to_history(text, raw_text)
         return text

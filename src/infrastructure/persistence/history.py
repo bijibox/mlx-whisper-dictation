@@ -22,5 +22,10 @@ def load_history_items() -> list[Any]:
 
 def save_history_records(records: list[HistoryRecord]) -> None:
     """Сохраняет историю в NSUserDefaults в формате с timestamp."""
-    safe_records = [{"text": str(record["text"]), "created_at": float(record["created_at"])} for record in records]
+    safe_records = []
+    for record in records:
+        safe_record = {"text": str(record["text"]), "created_at": float(record["created_at"])}
+        if record.get("original_text"):
+            safe_record["original_text"] = str(record["original_text"])
+        safe_records.append(safe_record)
     NSUserDefaults.standardUserDefaults().setObject_forKey_(safe_records, Config.DEFAULTS_KEY_HISTORY)

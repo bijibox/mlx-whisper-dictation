@@ -22,6 +22,7 @@ class HistoryRecord(TypedDict):
 
     text: str
     created_at: float
+    original_text: NotRequired[str]
 
 
 class AudioDeviceInfo(TypedDict):

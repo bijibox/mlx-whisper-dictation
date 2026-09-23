@@ -9,6 +9,7 @@ import pytest
 from mlx_whisper.tokenizer import get_tokenizer
 from src.domain.asr_dictionary import DictionaryBudget
 from src.domain.constants import Config
+from src.domain.transcription import has_adjacent_repeated_passage
 from src.domain.types import TranscriberPreferences
 from src.infrastructure import asr_dictionary as dictionary_module
 from src.infrastructure import asr_runtime, whisper_runtime
@@ -257,6 +258,123 @@ def test_mlx_empty_dictionary_preserves_original_call_and_invalid_dictionary_fal
     result = whisper_runtime.run_whisper_transcription(audio, Config.DEFAULT_MODEL_NAME, "ru", dictionary=" test" * 224)
     assert all("initial_prompt" not in kwargs for kwargs in calls)
     assert "dictionary_warning" in result
+
+
+def test_mlx_retries_repeated_passage_without_dictionary(monkeypatch):
+    calls: list[dict[str, Any]] = []
+    raw = "Проверь проект. Проверь проект. Затем открой задачу."
+
+    def transcribe(_audio, **kwargs):
+        calls.append(kwargs)
+        return {"text": raw if "initial_prompt" in kwargs else "Проверь проект. Затем открой задачу.", "segments": []}
+
+    monkeypatch.setattr(whisper_runtime.mlx_whisper, "transcribe", transcribe)
+    result = whisper_runtime.run_whisper_transcription(np.ones(16000), Config.DEFAULT_MODEL_NAME, "ru", dictionary="Jira")
+
+    assert ["initial_prompt" in kwargs for kwargs in calls] == [True, False]
+    assert result["text"] == "Проверь проект. Затем открой задачу."
+    assert result["dictionary_original_text"] == raw
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Сначала проверь задачу. Затем открой лог затем открой лог и исправь ошибку.", True),
+        ("Сначала проверь задачу. Затем открой лог и исправь ошибку.", False),
+        ("Да да, это правильно.", False),
+    ],
+)
+def test_internal_repeat_detector_ignores_single_words(text, expected):
+    """Детектор видит срединный цикл и не трогает обычные короткие повторы."""
+    assert has_adjacent_repeated_passage(text) is expected
+
+
+def test_mlx_high_compression_segment_retries_without_dictionary(monkeypatch):
+    """Метрика сегмента ловит зацикливание, даже если слова различаются."""
+    calls: list[bool] = []
+
+    def transcribe(_audio, **kwargs):
+        prompted = "initial_prompt" in kwargs
+        calls.append(prompted)
+        return {
+            "text": "Проверь текущий проект." if prompted else "Проверь проект.",
+            "segments": [{"compression_ratio": 2.5 if prompted else 1.2}],
+        }
+
+    monkeypatch.setattr(whisper_runtime.mlx_whisper, "transcribe", transcribe)
+    result = whisper_runtime.run_whisper_transcription(np.ones(16000), Config.DEFAULT_MODEL_NAME, "ru", dictionary="Jira")
+    assert calls == [True, False]
+    assert result["dictionary_original_text"] == "Проверь текущий проект."
+
+
+def test_mlx_clean_dictionary_result_does_not_retry(monkeypatch):
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        whisper_runtime.mlx_whisper,
+        "transcribe",
+        lambda _audio, **kwargs: capture_call(calls, kwargs, {"text": "Проверь проект и открой задачу.", "segments": []}),
+    )
+    result = whisper_runtime.run_whisper_transcription(np.ones(16000), Config.DEFAULT_MODEL_NAME, "ru", dictionary="Jira")
+    assert len(calls) == 1
+    assert "dictionary_original_text" not in result
+
+
+@pytest.mark.parametrize("fallback", ["", "Снова один и тот же текст. Снова один и тот же текст."])
+def test_mlx_bad_retry_preserves_original(monkeypatch, fallback):
+    raw = "Проверь проект. Проверь проект."
+    monkeypatch.setattr(
+        whisper_runtime.mlx_whisper,
+        "transcribe",
+        lambda _audio, **kwargs: {"text": raw if "initial_prompt" in kwargs else fallback, "segments": []},
+    )
+    result = whisper_runtime.run_whisper_transcription(np.ones(16000), Config.DEFAULT_MODEL_NAME, "ru", dictionary="Jira")
+    assert result["text"] == raw
+    assert "dictionary_original_text" not in result
+
+
+def test_mlx_retry_keeps_original_when_backend_raises(monkeypatch):
+    raw = "Проверь проект. Проверь проект."
+
+    def transcribe(_audio, **kwargs):
+        if "initial_prompt" not in kwargs:
+            raise RuntimeError("ошибка повторного прохода")
+        return {"text": raw, "segments": []}
+
+    monkeypatch.setattr(whisper_runtime.mlx_whisper, "transcribe", transcribe)
+    result = whisper_runtime.run_whisper_transcription(np.ones(16000), Config.DEFAULT_MODEL_NAME, "ru", dictionary="Jira")
+    assert result["text"] == raw
+
+
+def test_mlx_retry_uses_same_audio_chunks(monkeypatch):
+    calls: list[tuple[int, bool]] = []
+
+    def transcribe(audio, **kwargs):
+        prompted = "initial_prompt" in kwargs
+        calls.append((len(audio), prompted))
+        phrase = "Повторите это предложение." if len(audio) > 16000 else "Откройте новую задачу."
+        return {"text": f"{phrase} {phrase}" if prompted else phrase, "segments": []}
+
+    monkeypatch.setattr(whisper_runtime.mlx_whisper, "transcribe", transcribe)
+    result = whisper_runtime.run_whisper_transcription(np.ones(31 * 16000), Config.DEFAULT_MODEL_NAME, "ru", dictionary="Jira")
+    assert calls == [(480000, True), (16000, True), (480000, False), (16000, False)]
+    assert result["text"] == "Повторите это предложение. Откройте новую задачу."
+
+
+def test_mlx_progress_bar_uses_thread_lock_without_semaphore(monkeypatch):
+    from multiprocessing import resource_tracker
+
+    registrations: list[str] = []
+    original_register = resource_tracker.register
+
+    def register(name, resource_type):
+        registrations.append(resource_type)
+        return original_register(name, resource_type)
+
+    monkeypatch.setattr(resource_tracker, "register", register)
+    whisper_runtime.configure_tqdm_thread_lock()
+    with whisper_runtime.tqdm(total=1, disable=True) as progress:
+        progress.update(1)
+    assert "semaphore" not in registrations
 
 
 def test_seed_resource_is_packaged(monkeypatch):

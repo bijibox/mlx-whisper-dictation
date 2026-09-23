@@ -51,6 +51,25 @@ def _matches_hallucination(text: str, phrases: set[str]) -> bool:
     return False
 
 
+def has_adjacent_repeated_passage(text: str, min_words: int = 3) -> bool:
+    """Находит повтор соседнего фрагмента внутри распознавания, включая середину текста."""
+    words = _hallucination_words(text)
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    matches = list(re.finditer(r"\w+", normalized))
+    if len(matches) == len(words):
+        for start in range(len(words) - 3):
+            if words[start : start + 2] != words[start + 2 : start + 4]:
+                continue
+            boundary = normalized[matches[start + 1].end() : matches[start + 2].start()]
+            if re.search(r"[.!?…]", boundary):
+                return True
+    for size in range(min_words, len(words) // 2 + 1):
+        for start in range(len(words) - size * 2 + 1):
+            if words[start : start + size] == words[start + size : start + size * 2]:
+                return True
+    return False
+
+
 class TranscriptionPostprocessingRule:
     """Протокол поведения отдельного правила постобработки транскрипции."""
 
@@ -231,9 +250,11 @@ def normalize_history_record(item: Any, now: float) -> HistoryRecord | None:
     if is_mapping(item):
         text = item.get("text", "")
         created_at = item.get("created_at", now)
+        original_text = item.get("original_text")
     else:
         text = item
         created_at = now
+        original_text = None
 
     if is_mapping(text):
         return None
@@ -250,7 +271,12 @@ def normalize_history_record(item: Any, now: float) -> HistoryRecord | None:
     if now - created_at > Config.ARTIFACT_TTL_SECONDS:
         return None
 
-    return {"text": text, "created_at": created_at}
+    record: HistoryRecord = {"text": text, "created_at": created_at}
+    if original_text is not None and not is_mapping(original_text):
+        original = str(original_text)
+        if original and original != text:
+            record["original_text"] = original
+    return record
 
 
 def extract_transcription_token_count(result: object) -> int:

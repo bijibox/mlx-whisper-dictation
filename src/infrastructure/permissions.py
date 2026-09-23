@@ -255,6 +255,13 @@ def register_application_activation_observer(
     return observer
 
 
+def unregister_workspace_observer(observer: Any) -> None:
+    """Убирает подписку NSWorkspace при завершении приложения."""
+    if observer is None or platform.system() != "Darwin":
+        return
+    AppKit.NSWorkspace.sharedWorkspace().notificationCenter().removeObserver_(observer)
+
+
 def frontmost_application_info() -> dict[str, str | int] | None:
     """Возвращает краткую информацию о текущем активном приложении."""
     try:

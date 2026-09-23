@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import logging
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import AppKit
@@ -952,14 +953,16 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
         self._history_title_to_text = {}
 
         self.app.prune_expired_history()
-        history = self.history
+        records = getattr(self.app, "history_records", [])
+        history = records or [{"text": text} for text in self.history]
         if not history:
             empty_item = rumps.MenuItem("(пусто)")
             empty_item.set_callback(None)
             self.history_menu.add(empty_item)
             return
 
-        for text in history:
+        for record in history:
+            text = record["text"]
             title = self._format_history_title(text)
             unique_title = title
             suffix_count = 0
@@ -967,7 +970,14 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
                 suffix_count += 1
                 unique_title = f"{title} ({suffix_count})"
             self._history_title_to_text[unique_title] = text
-            self.history_menu.add(rumps.MenuItem(unique_title, callback=self._copy_history_item))
+            original_text = record.get("original_text")
+            if original_text:
+                item = rumps.MenuItem(unique_title)
+                item.add(rumps.MenuItem("Скопировать исправленный текст", callback=partial(self._copy_history_text, text)))
+                item.add(rumps.MenuItem("Скопировать исходный текст", callback=partial(self._copy_history_text, original_text)))
+                self.history_menu.add(item)
+            else:
+                self.history_menu.add(rumps.MenuItem(unique_title, callback=self._copy_history_item))
 
     def _apply_snapshot(self, snapshot: AppSnapshot) -> None:
         """Применяет новый snapshot DictationApp к меню."""
@@ -1308,6 +1318,10 @@ class StatusBarApp(rumps.App):  # type: ignore[misc]
             LOGGER.warning("⚠️ Не найден текст для пункта истории: %s", sender.title)
             return
         self.app.copy_history_text(full_text)
+
+    def _copy_history_text(self, text: str, _sender: rumps.MenuItem) -> None:
+        """Копирует выбранный вариант исправленной записи истории."""
+        self.app.copy_history_text(text)
 
     @rumps.clicked("Начать запись")  # type: ignore[untyped-decorator]
     def start_app(self, _: object) -> None:

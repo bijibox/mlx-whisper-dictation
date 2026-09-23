@@ -51,14 +51,14 @@ def test_save_history_records_writes_safe_python_types(monkeypatch):
     _FakeNSUserDefaults.defaults.storage.clear()
 
     records = [
-        cast("HistoryRecord", {"text": "Привет", "created_at": 123.5}),
+        cast("HistoryRecord", {"text": "Привет", "created_at": 123.5, "original_text": "Привет. Привет."}),
         cast("HistoryRecord", {"text": "Мир", "created_at": 456}),
     ]
 
     history_module.save_history_records(records)
 
     assert _FakeNSUserDefaults.defaults.storage[Config.DEFAULTS_KEY_HISTORY] == [
-        {"text": "Привет", "created_at": 123.5},
+        {"text": "Привет", "created_at": 123.5, "original_text": "Привет. Привет."},
         {"text": "Мир", "created_at": 456.0},
     ]
 

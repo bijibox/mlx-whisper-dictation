@@ -11,6 +11,7 @@ import sys
 from typing import Any, cast
 
 import Quartz  # noqa: F401
+import rumps
 from src.adapters.hotkey_dialog import capture_hotkey_combination
 from src.adapters.overlay import RecordingOverlay
 from src.adapters.rsvp_overlay import RSVPOverlay
@@ -89,6 +90,7 @@ from src.infrastructure.permissions import (
     register_system_event_observer,
     request_accessibility_permission,
     request_input_monitoring_permission,
+    unregister_workspace_observer,
     warn_missing_accessibility_permission,
     warn_missing_input_monitoring_permission,
 )
@@ -109,6 +111,7 @@ from src.infrastructure.text_input import (
 from src.infrastructure.tts_macos import MacOSTTSController
 from src.infrastructure.tts_mlx import MlxStreamingTTSController
 from src.infrastructure.tts_router import ReaderTTSRouter
+from src.infrastructure.whisper_runtime import configure_tqdm_thread_lock
 from src.use_cases.transcription import TranscriptionUseCases as SpeechTranscriber
 
 defaults = Defaults()
@@ -257,8 +260,47 @@ def _log_startup_configuration(args: LaunchConfig) -> None:
     LOGGER.info("Reader RSVP/TTS хоткеи читаются из NSUserDefaults с безопасными дефолтами")
 
 
+def run_app_until_exit(app: StatusBarApp, app_controller: DictationApp) -> None:
+    """Связывает завершение через меню и Ctrl+C с освобождением ресурсов."""
+    cleaned_up = False
+
+    def cleanup() -> None:
+        nonlocal cleaned_up
+        if cleaned_up:
+            return
+        cleaned_up = True
+        actions = [
+            ("таймер меню", app.status_timer.stop),
+            ("runtime", app_controller.shutdown),
+        ]
+        if app_controller.system_event_observer is not None:
+            actions.append(
+                ("системные события", lambda: unregister_workspace_observer(app_controller.system_event_observer))
+            )
+        if app_controller.application_activation_observer is not None:
+            actions.append(
+                ("активное приложение", lambda: unregister_workspace_observer(app_controller.application_activation_observer))
+            )
+        for label, action in actions:
+            try:
+                action()
+            except Exception:
+                LOGGER.exception("⚠️ Ошибка освобождения ресурса при завершении: %s", label)
+
+    rumps.events.before_quit.register(cleanup)
+    try:
+        try:
+            app.run()
+        except KeyboardInterrupt:
+            LOGGER.info("👋 Завершение по Ctrl+C")
+    finally:
+        cleanup()
+        rumps.events.before_quit.unregister(cleanup)
+
+
 def main() -> None:
     """Запускает приложение диктовки и глобальные обработчики клавиш."""
+    configure_tqdm_thread_lock()
     setup_logging()
 
     args = parse_args()
@@ -391,7 +433,7 @@ def main() -> None:
     )
 
     _log_startup_configuration(args)
-    app.run()
+    run_app_until_exit(app, app_controller)
 
 
 if __name__ == "__main__":

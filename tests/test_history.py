@@ -116,6 +116,18 @@ class TestAddToHistory:
         assert saved[0][0]["text"] == "тест"
         assert isinstance(saved[0][0]["created_at"], float)
 
+    def test_original_survives_normalization_and_pruning(self, app_module, monkeypatch):
+        """Исходный ASR-текст сохраняется в той же записи при TTL-очистке."""
+        transcriber = make_transcriber(app_module)
+        transcriber.history = []
+        monkeypatch.setattr(transcriber, "_save_history_records", lambda *_: None)
+        transcriber.add_to_history("Проверь проект", "Проверь проект. Проверь проект.")
+
+        assert transcriber.history == ["Проверь проект"]
+        assert transcriber.history_records[0]["original_text"] == "Проверь проект. Проверь проект."
+        transcriber.prune_expired_history()
+        assert transcriber.history_records[0]["original_text"] == "Проверь проект. Проверь проект."
+
     def test_does_not_persist_history_in_private_mode(self, app_module, monkeypatch):
         """В private mode история остаётся только в памяти текущей сессии."""
         transcriber = make_transcriber(app_module)
